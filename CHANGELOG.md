@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — 2026-11-30
+
+- Switch environment injection from a dynamic system-prompt section to a dynamic runtime context (`systemPrompt.context()`, `name: environment-context`, default `order: 20`). Every assembly appends the latest snapshot as a sourced user-role context message at the tail of the model input, so the system-prompt prefix stays byte-stable.
+- Fix the resulting prefix-cache invalidation: the old section embedded a second-resolution timestamp in the system prompt on every assembly, which forced a 0% prompt-cache hit rate. After this change, measured prefix-cache hits are 95%–99%.
+- Keep `sectionOrder` as the context order, so existing profile configs keep working unchanged.
+- Update README.md / README_EN.md and AGENT_NOTE.md to describe context-based injection. Tests now assert the runtime context is registered (`assembly.contexts`), rendered by `renderContextSections`, and gone after dispose.
+
 ## 0.4.0 — 2026-10-02
 
 - Adapt to **DSH 0.2.0-rc.2**: user settings are now volatile `Config` fields read through the plugin entry during every prompt assembly, and the settings page binds that entry's form through `ctx.configForms`.

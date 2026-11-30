@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
-import { SystemPrompt, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { SystemPrompt, joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
 import { apply, Config, readSettings, SETTINGS_NAMESPACE, classifyEnvironmentLanguage, formatEnvironment, sanitizeInline, validateSnapshot } from '../lib/index.js'
 
@@ -31,7 +31,7 @@ assert.ok(!english.includes('【现实环境信息】'), 'non-Chinese browser lo
 
 // --- DSH 0.2 settings model -------------------------------------------------
 const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(packageJson.version, '0.4.1')
+assert.equal(packageJson.version, '0.5.0')
 assert.equal(SETTINGS_NAMESPACE, 'environment-context')
 assert.deepEqual(Object.keys(expectedDefaults).sort(), [...settingsKeys].sort())
 assert.deepEqual(readSettings(Config({})), expectedDefaults)
@@ -117,23 +117,28 @@ const fiber = entry.fiber
 
 const assemble = async () => {
   const assembly = await ctx.systemPrompt.assemble()
-  assert.equal(assembly.contexts.length, 0, 'the plugin must not register dynamic prompt context')
-  const sections = assembly.sections.filter(section => section.name === 'environment-context')
-  assert.ok(sections.length <= 1, 'the plugin must not register the section twice')
-  return { assembly, section: sections[0] }
+  assert.ok(
+    !assembly.sections.some(section => section.name === 'environment-context'),
+    'environment facts must not be a system-prompt section any more',
+  )
+  const registered = assembly.contexts.filter(context => context.name === 'environment-context')
+  assert.ok(registered.length <= 1, 'the plugin must not register the context twice')
+  const rendered = renderContextSections(assembly).filter(context => context.name === 'environment-context')
+  return { assembly, registered: registered[0], injected: rendered[0] }
 }
 
-let { assembly, section: injected } = await assemble()
-assert.ok(injected, 'the environment-context section must be registered')
-assert.equal(injected.interpolate, false)
+let { assembly, registered: raw, injected } = await assemble()
+assert.ok(raw, 'the environment-context runtime context must be registered')
+assert.ok(injected, 'the environment-context runtime context must render a snapshot')
 assert.ok(injected.text.includes('【现实环境信息】'))
 assert.ok(injected.text.includes('设备名称：{{leak}}'), 'snapshot text must stay literal')
-assert.ok(renderPrompt(assembly).includes('{{leak}}'), 'snapshot text must not be read as prompt variables')
+assert.ok(joinContextSections(renderContextSections(assembly)).includes('{{leak}}'), 'snapshot text must not be read as prompt variables')
+assert.ok(!renderPrompt(assembly).includes('【现实环境信息】'), 'environment facts must stay out of the system prompt')
 assert.equal(ctx.settings.describe().find(row => row.ns === 'environment-context').autoGenerate, false, 'the plugin owns its page policy')
 
 // A saved value changes the next assembly: language and rendered device name.
 await ctx.settings.update('environment-context', { customDeviceName: '办公室主机', locale: 'en-US' })
-;({ section: injected } = await assemble())
+;({ injected } = await assemble())
 assert.ok(injected.text.startsWith('[Current environment]'), 'a saved locale must take effect on the next assembly')
 assert.ok(injected.text.includes('Name: 办公室主机'), 'a saved device name must take effect on the next assembly')
 assert.ok(!injected.text.includes('{{leak}}'))
@@ -142,13 +147,12 @@ assert.equal(fiber.config.customDeviceName.get(), '办公室主机', 'the live r
 assert.equal(pluginApplies, 1, 'a volatile-only change must not restart the plugin')
 assert.ok(volatileCommits.some(paths => paths.map(path => path.join('.')).includes('customDeviceName')), 'the Loader must report the volatile commit it performed')
 
-// The enable toggle empties the section without touching the registration.
+// The enable toggle empties the context without touching the registration.
 await ctx.settings.update('environment-context', { enabled: false })
-;({ section: injected } = await assemble())
-assert.ok(injected, 'the section stays registered while disabled')
-assert.equal(injected.text, '', 'disabling must inject nothing on the next assembly')
+;({ injected } = await assemble())
+assert.ok(!injected, 'disabling must render nothing into the runtime snapshot')
 await ctx.settings.update('environment-context', { enabled: true, customDeviceName: '我的电脑', locale: 'zh-CN' })
-;({ section: injected } = await assemble())
+;({ injected } = await assemble())
 assert.ok(injected.text.startsWith('【现实环境信息】'), 'switching back must take effect on the next assembly')
 assert.ok(injected.text.includes('设备名称：我的电脑'))
 
@@ -157,7 +161,7 @@ await assert.rejects(ctx.settings.update('environment-context', { sectionOrder: 
 await assert.rejects(ctx.settings.update('missing-entry', { enabled: false }), /No configurable plugin entry/)
 
 await fiber.dispose()
-assert.ok(!(await ctx.systemPrompt.assemble()).sections.some(section => section.name === 'environment-context'))
+assert.ok(!(await ctx.systemPrompt.assemble()).contexts.some(context => context.name === 'environment-context'))
 await ctx.fiber.dispose()
 await fs.rm(home, { recursive: true, force: true })
 

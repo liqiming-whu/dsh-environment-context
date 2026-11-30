@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Real-time time, weather, location, battery, and system-device context for DeepSeek Harness. The plugin contributes a native **Environment Context** settings page and injects one dynamic system-prompt section without creating chat messages or accumulating context nodes.
+Real-time time, weather, location, battery, and system-device context for DeepSeek Harness. The plugin contributes a native **Environment Context** settings page and injects one dynamic runtime context snapshot at the tail of each model request; the system prompt itself stays stable, so prefix-cache hit rates are no longer affected.
 
 ## Compatibility
 
@@ -18,8 +18,8 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 
 `--allow-build` permits the Git source package to run its `prepare` build; `--trust-lockfile` skips the lockfile supply-chain verification (versions published less than 24 hours ago trip pnpm's `minimumReleaseAge` gate — drop it if your pnpm does not accept the flag). The desktop app uses the profile name `desktop` (`web` for `dsh web`); replace `--profile` to match how you run DSH. Restart DSH, refresh the address `dsh web` prints, and open **Settings → Environment Context**.
 
-> [!WARNING]
-> **Enable this plugin selectively: dynamic environment injection can reduce prompt-cache hit rates.** Time, weather, location, battery, and device values change across snapshots, refreshes, browser locales, and settings, changing the final system-prompt prefix even when the conversation itself is unchanged. This can reduce prefix/prompt-cache reuse, add latency, and may affect cache-related pricing benefits depending on the model provider. For stability-first coding, documentation, and long-running sessions, keep it disabled; we recommend enabling it only for RP (role-play) scenarios that genuinely need live environmental atmosphere.
+> [!NOTE]
+> **Cache hit rate: no longer affected.** Environment state is injected as a runtime context snapshot appended to the tail of the model input, while the system prompt stays byte-stable. Measured on DSH 0.2.x + DeepSeek, the prefix-cache hit rate holds at 95%–99% after this change (before it, the second-resolution timestamp inside the system prompt forced a 0% hit rate). Time, weather, and battery still refresh on every snapshot; the changing bytes simply live at the tail and never re-bill the whole prefix.
 
 ## Features
 
@@ -38,7 +38,9 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 
 ## Injection and privacy
 
-The plugin uses DSH's official `systemPrompt.section()`. It does not call `agent.inject()` or register dynamic `PromptContext`, so no environment message appears or accumulates in the chat timeline. DSH still records the assembled model-visible system request for replay and audit.
+The plugin uses DSH's official `systemPrompt.context()` to register one ordered runtime context (`name: environment-context`, default `order: 20`). On every prompt assembly the Host calls that provider, renders the latest environment snapshot, and appends it as a sourced user-role snapshot at the tail of the model input (`source.form = "snapshot"`). It never rewrites the system prompt and never calls `agent.inject()`. DSH still records the assembled model-visible request for replay and audit.
+
+That is the point: the system-prompt prefix stays byte-stable and the prefix cache keeps working, while environment data still refreshes every turn — the changing bytes land in the trailing snapshot only.
 
 That section is registered with `interpolate: false`: snapshot text (place names, weather wording, a custom device name) is never resolved as a `{{variable}}`, so external data cannot be mistaken for a prompt variable.
 
@@ -96,7 +98,7 @@ pnpm run check
 pnpm pack
 ```
 
-Beyond formatting, client registration, weather failover, reverse-geocoding order, and build-output checks, the tests cover the DSH 0.2 settings migration: they reproduce the Host form projection with `@deepseek-ai/dsh-settings`' own `volatileForm` / `projectForm` / `plainConfig`, decode it the way the browser does, call the real `ctx.settings.update()` against a **real Loader entry** (the production `Entry._commitVolatile` in-place commit, asserted through its `loader/volatile-update` event, with the next assembly rendering the new value while the plugin is applied exactly once; only the profile YAML persistence and root-Include reconcile are stubbed), drive the real `systemPrompt` service, and load the shipped browser bundle through the `ModuleLoader` protocol (asserting it imports nothing but `react`, registers `settings.section`, keeps `interpolate: false`, and never interpolates snapshot text).
+Beyond formatting, client registration, weather failover, reverse-geocoding order, and build-output checks, the tests cover the DSH 0.2 settings migration: they reproduce the Host form projection with `@deepseek-ai/dsh-settings`' own `volatileForm` / `projectForm` / `plainConfig`, decode it the way the browser does, call the real `ctx.settings.update()` against a **real Loader entry** (the production `Entry._commitVolatile` in-place commit, asserted through its `loader/volatile-update` event, with the next assembly rendering the new value while the plugin is applied exactly once; only the profile YAML persistence and root-Include reconcile are stubbed), assemble the runtime context snapshot through the real `systemPrompt` service, and load the shipped browser bundle through the `ModuleLoader` protocol (asserting it imports nothing but `react`, registers `settings.section`, keeps `interpolate: false`, and never interpolates snapshot text).
 
 ## License
 

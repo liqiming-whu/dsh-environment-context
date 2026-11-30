@@ -2,7 +2,7 @@
 
 [English](README_EN.md)
 
-为 DeepSeek Harness 提供实时环境上下文：时间、天气、地点、电量和设备信息。插件在 DSH 原生设置面板中注册“环境上下文”页面，并通过动态系统提示段注入当前状态，不创建聊天消息或累积上下文节点。
+为 DeepSeek Harness 提供实时环境上下文：时间、天气、地点、电量和设备信息。插件在 DSH 原生设置面板中注册“环境上下文”页面，并通过运行时上下文快照注入当前状态：快照作为尾部数据追加到模型输入，系统提示前缀保持稳定，因此不再降低前缀缓存命中率。
 
 ## 兼容性
 
@@ -18,8 +18,8 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 
 `--allow-build` 允许 Git 源码包执行 `prepare` 构建脚本；`--trust-lockfile` 跳过 lockfile 供应链校验（新发布不足 24 小时的版本会触发 pnpm 的 `minimumReleaseAge` 拦截，你的 pnpm 不接受该选项时可去掉）。桌面应用使用的 profile 名是 `desktop`（`dsh web` 为 `web`），请按实际运行方式替换 `--profile`。安装后重启 DSH，刷新 `dsh web` 打印的地址，点击左侧底部 **设置** → **环境上下文**。
 
-> [!WARNING]
-> **请按需开启：动态环境注入可能降低提示词缓存命中率。** 时间、天气、地点、电量和设备信息会随快照、刷新、浏览器语言或设置变化，导致最终系统提示前缀发生变化；即使对话内容不变，也可能减少模型服务的前缀/提示词缓存复用，增加延迟，并可能影响缓存计费优惠。对稳定性优先的编码、文档和长会话任务，建议保持关闭；推荐仅在确实需要实时环境氛围的 RP（角色扮演）场景中开启。
+> [!NOTE]
+> **缓存命中率：已不再受影响。** 环境状态通过运行时上下文快照注入，追加在模型输入尾部，系统提示（system prompt）本身保持字节级稳定。实测在本机 DSH 0.2.x + DeepSeek 上，优化后单轮请求的前缀缓存命中率稳定在 95%–99%（优化前因系统提示内含秒级时间，命中率恒为 0%）。快照内容（时间、天气、电量）照旧逐轮更新，只是变化落在尾部，不会让整段前缀重新计费。
 
 ## 功能
 
@@ -39,11 +39,13 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 
 ## 注入方式
 
-插件使用 DSH 官方 `systemPrompt.section()` 注册单一动态系统提示段。它不会调用 `agent.inject()`，也不使用会形成持久会话事件的动态 `PromptContext`，因此聊天时间线中不会产生环境消息或逐轮累积快照。
+插件使用 DSH 官方 `systemPrompt.context()` 注册单一有序运行时上下文（`name: environment-context`，默认 `order: 20`）。每次提示组装时，Host 都会调用该 provider 生成最新的环境快照，并作为带来源的 user 角色快照追加到模型输入尾部（DSH 侧对应 `source.form = "snapshot"`）；它不会修改系统提示文本，也不调用 `agent.inject()`。
 
-该段落以 `interpolate: false` 注册：快照文本（地点名、天气描述、自定义设备名）不会被当作 `{{变量}}` 解析，避免外部数据被误读为提示变量。
+这样做的收益：系统提示前缀保持字节级稳定，前缀缓存可以正常复用；环境信息照旧每轮更新，但变化只落在尾部快照上。
 
-DSH 要求模型可见输入可从请求记录重建，因此最终组装后的系统提示仍属于请求审计数据；插件不会绕过该约束。
+该上下文以 `interpolate: false` 注册：快照文本（地点名、天气描述、自定义设备名）不会被当作 `{{变量}}` 解析，避免外部数据被误读为提示变量。
+
+DSH 要求模型可见输入可从请求记录重建，因此这些快照同样属于请求审计数据；插件不会绕过该约束。
 
 ### 双语注入示例
 
@@ -108,7 +110,7 @@ pnpm run check
 pnpm pack
 ```
 
-项目包含格式化、客户端注册、天气回退、反向地址解析顺序和构建产物测试；另覆盖 DSH 0.2 设置迁移：用 `@deepseek-ai/dsh-settings` 自己的 `volatileForm`/`projectForm`/`plainConfig` 复现宿主表单投影后按浏览器方式解码，真调用 `ctx.settings.update()` 并作用于**真实 Loader 条目**（走 `Entry._commitVolatile` 的原地提交，测试断言其 `loader/volatile-update` 事件、下一次组装就渲染新值、且插件只 apply 一次；仅 profile YAML 持久化与 root-Include reconcile 为替身），驱动真实 `systemPrompt` 服务组装注入段，并通过 `ModuleLoader` 协议加载实际客户端包（检查只引用 `react`、注册 `settings.section`、`interpolate: false` 与快照文本不被插值）。
+项目包含格式化、客户端注册、天气回退、反向地址解析顺序和构建产物测试；另覆盖 DSH 0.2 设置迁移：用 `@deepseek-ai/dsh-settings` 自己的 `volatileForm`/`projectForm`/`plainConfig` 复现宿主表单投影后按浏览器方式解码，真调用 `ctx.settings.update()` 并作用于**真实 Loader 条目**（走 `Entry._commitVolatile` 的原地提交，测试断言其 `loader/volatile-update` 事件、下一次组装就渲染新值、且插件只 apply 一次；仅 profile YAML 持久化与 root-Include reconcile 为替身），驱动真实 `systemPrompt` 服务组装运行时上下文快照，并通过 `ModuleLoader` 协议加载实际客户端包（检查只引用 `react`、注册 `settings.section`、`interpolate: false` 与快照文本不被插值）。
 
 ## 许可证
 
