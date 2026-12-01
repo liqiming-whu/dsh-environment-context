@@ -6,6 +6,7 @@ import z from '@deepseek-ai/schemastery'
 import '@deepseek-ai/dsh-settings'
 import { formatEnvironment, validateSnapshot, type EnvironmentSettings, type EnvironmentSnapshot } from './context.ts'
 import { readSystemEnvironment } from './system.ts'
+import { createTurnTextCache } from './turn-text.ts'
 export { classifyEnvironmentLanguage, formatEnvironment, sanitizeInline, validateSnapshot } from './context.ts'
 export const name='environment-context'; export const inject=['systemPrompt','webServer','subprocess']
 // DSH 0.2 addresses settings by the profile entry id; there is no separate settings namespace.
@@ -34,10 +35,13 @@ export function apply(ctx:Context,entry:Config){let snapshot:EnvironmentSnapshot
  ctx.inject(['settings'],child=>{child.effect(()=>child.settings.configure({auto:false},ctx.fiber))})
  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/api/environment-context/system',handler:async(req,res)=>{if(req.method!=='GET')return reply(res,405,{ok:false,error:'method not allowed'});return reply(res,200,{ok:true,...await readSystemEnvironment(ctx)})}}))
  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/api/environment-context/snapshot',handler:async(req,res)=>{const config=readSettings(entry);if(req.method==='GET')return reply(res,200,{ok:true,snapshot,prompt:formatEnvironment(snapshot,config),config});if(req.method==='POST')try{const value=validateSnapshot(await readJson(req));if(!value)return reply(res,400,{ok:false,error:'invalid snapshot'});snapshot=value;return reply(res,200,{ok:true,prompt:formatEnvironment(snapshot,config)})}catch(error){return reply(res,400,{ok:false,error:String(error)});}if(req.method==='DELETE'){snapshot=null;return reply(res,200,{ok:true})}return reply(res,405,{ok:false,error:'method not allowed'})}}))
- // Dynamic runtime context: each step's snapshot is appended as a user-role
- // message at the tail of the conversation, so changing weather, battery or
- // time never rewrites the cached system-prompt prefix. `interpolate:false`
- // keeps snapshot text literal: weather or place names must never be read as
- // prompt variables.
- ctx.effect(()=>ctx.systemPrompt.context({name:'environment-context',order:entry.sectionOrder,interpolate:false,text:(_assembly:AssembleContext)=>formatEnvironment(snapshot,readSettings(entry))}))
+ // Freeze the complete runtime contribution per execution turn, including
+ // admission refreshes. Browser reports stay live for previews and the NEXT
+ // turn; only explicit settings changes invalidate the current turn's text.
+ // Never return '' merely to skip a later step: Host snapshots are complete.
+ const turnText=createTurnTextCache()
+ ctx.effect(()=>ctx.systemPrompt.context({name:'environment-context',order:entry.sectionOrder,interpolate:false,text:(assembly:AssembleContext)=>{
+   const settings=readSettings(entry)
+   return turnText(assembly,JSON.stringify(settings),()=>formatEnvironment(snapshot,settings))
+ }}))
 }

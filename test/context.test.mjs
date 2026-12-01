@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
+import { Readable } from 'node:stream'
 import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt, joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
@@ -31,7 +32,7 @@ assert.ok(!english.includes('【现实环境信息】'), 'non-Chinese browser lo
 
 // --- DSH 0.2 settings model -------------------------------------------------
 const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(packageJson.version, '0.5.0')
+assert.equal(packageJson.version, '0.6.0')
 assert.equal(SETTINGS_NAMESPACE, 'environment-context')
 assert.deepEqual(Object.keys(expectedDefaults).sort(), [...settingsKeys].sort())
 assert.deepEqual(readSettings(Config({})), expectedDefaults)
@@ -85,7 +86,8 @@ const Loader = (await import('@deepseek-ai/cordis-plugin-loader')).default
 const home = await fs.mkdtemp(join(tmpdir(), 'environment-context-'))
 const ctx = new Context()
 await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
-ctx.provide('webServer', { register: () => () => {} })
+const routes = new Map()
+ctx.provide('webServer', { register: route => { routes.set(route.path, route.handler); return () => routes.delete(route.path) } })
 ctx.provide('subprocess', { spawn: () => { throw new Error('subprocess must not be used during assembly') } })
 ctx.provide('profileContext', { home, name: 'test-profile', dir: home, installAnchor: home })
 await ctx.plugin(Loader)
@@ -155,6 +157,55 @@ await ctx.settings.update('environment-context', { enabled: true, customDeviceNa
 ;({ injected } = await assemble())
 assert.ok(injected.text.startsWith('【现实环境信息】'), 'switching back must take effect on the next assembly')
 assert.ok(injected.text.includes('设备名称：我的电脑'))
+
+// Execution-turn identity is the Host's stable scope + AbortSignal. Exercise the
+// real assembly AND admission refresh, rather than just the cache helper.
+const RealDate = globalThis.Date
+let clock = RealDate.parse('2026-08-18T13:00:00Z')
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [clock])) }
+  static now() { return clock }
+}
+try {
+  const scopeA = {}, scopeB = {}
+  const firstTurn = { scope: scopeA, signal: new AbortController().signal }
+  const envText = value => renderContextSections(value).find(row => row.name === 'environment-context')?.text ?? ''
+  const requestSnapshot = async (method, body) => {
+    const req = Object.assign(Readable.from([JSON.stringify(body ?? {})]), { method })
+    let result
+    const res = { setHeader() {}, end(text) { result = JSON.parse(text) } }
+    await routes.get('/api/environment-context/snapshot')(req, res)
+    assert.equal(res.statusCode, 200)
+    return result
+  }
+  const first = await ctx.systemPrompt.assemble(firstTurn)
+  const original = envText(first)
+  clock += 61_000
+  await requestSnapshot('POST', { capturedAt: new RealDate(clock).toISOString(), locale: 'zh-CN', weather: { condition: 'turn-two-weather' }, battery: { percentage: 12, charging: false } })
+  assert.equal(envText(await ctx.systemPrompt.assemble(firstTurn)), original, 'tool steps retain the full first snapshot')
+  assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), original, 'admission refresh must retain it too')
+  assert.ok((await requestSnapshot('GET')).prompt.includes('turn-two-weather'), 'HTTP preview stays live')
+  const second = envText(await ctx.systemPrompt.assemble({ scope: scopeA, signal: new AbortController().signal }))
+  assert.notEqual(second, original, 'new turn resamples time and browser data')
+  assert.ok(second.includes('turn-two-weather'))
+  assert.equal(envText(await ctx.systemPrompt.assemble({ scope: scopeB, signal: firstTurn.signal })), second, 'different scopes never share text')
+  assert.equal(envText(await ctx.systemPrompt.assemble({ scope: scopeA })), second, 'no signal means live preview')
+  assert.equal(envText(await ctx.systemPrompt.assemble({ signal: firstTurn.signal })), second, 'no scope means live preview')
+  await ctx.settings.update('environment-context', { customDeviceName: 'same-turn-setting' })
+  assert.ok(envText(await ctx.systemPrompt.assemble(firstTurn)).includes('same-turn-setting'), 'explicit settings invalidate within the same turn')
+  await ctx.settings.update('environment-context', { enabled: false })
+  assert.equal(envText(await ctx.systemPrompt.assemble(firstTurn)), '')
+  assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), '', 'disable is not masked by a cached snapshot')
+  await ctx.settings.update('environment-context', { enabled: true })
+  const reenabled = envText(await ctx.systemPrompt.assemble(firstTurn))
+  assert.ok(reenabled.includes('same-turn-setting'))
+  await requestSnapshot('DELETE')
+  assert.equal(envText(await ctx.systemPrompt.assemble(firstTurn)), reenabled, 'browser removal waits for the next turn')
+  assert.ok(!envText(await ctx.systemPrompt.assemble({ scope: scopeA, signal: new AbortController().signal })).includes('turn-two-weather'))
+  assert.equal(pluginApplies, 1, 'turn caching requires no plugin restart')
+} finally {
+  globalThis.Date = RealDate
+}
 
 // Placement is ordinary configuration, not a user setting.
 await assert.rejects(ctx.settings.update('environment-context', { sectionOrder: 99 }), /is not volatile/)

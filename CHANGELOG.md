@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — 2026-12-02
+
+- 动态运行时上下文改为**每个执行轮采样一次**：同一轮内多次组装复用同一份文本，下一轮才刷新。此前每次组装都会重新取时间/天气，导致同轮工具步骤之间文本反复变化。
+- 缓存键使用 `scope` + `AbortSignal`（宿主每轮新建 signal），并以 `JSON.stringify(settings)` 校验配置版本；显式设置变更立即生效，HTTP 预览仍实时，浏览器上报快照下一轮生效。
+- 始终返回完整上下文文本，不在第二次组装时返回空，避免宿主按完整快照撤回本插件贡献。
+- 测试覆盖真实 HTTP / 设置 / 组装路径：同轮稳定、跨轮刷新、跨 scope 隔离、无 signal 的即时预览。
+- README / README_EN / AGENT_NOTE 补充采样边界：运行中追加或合入同一轮的消息不会触发刷新。
+
 ## 0.5.0 — 2026-11-30
 
 - Switch environment injection from a dynamic system-prompt section to a dynamic runtime context (`systemPrompt.context()`, `name: environment-context`, default `order: 20`). Every assembly appends the latest snapshot as a sourced user-role context message at the tail of the model input, so the system-prompt prefix stays byte-stable.

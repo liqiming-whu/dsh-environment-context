@@ -18,6 +18,14 @@ Rule: never put `z.transform` on a volatile field. DSH projects volatile fields 
 
 The injected context is registered with `interpolate: false`, so snapshot text is never resolved as a prompt variable. The snapshot HTTP route stays a raw `webServer` exact route: in 0.2 the browser cookie only guards index/static serving (`connection.authorizeIndex`) and the `/api` channel (`connection.admit`), so a same-origin `fetch` from the page keeps working. The settings service is optional — the plugin loads, injects, and serves its routes without it.
 
+## Execution-turn cache
+
+Cache the full contribution in nested WeakMaps keyed by public `AssembleContext.scope` and `signal`. The inspected Host shares the signal across a turn's steps and admission refreshes, then replaces it for the next execution turn. This is not a promise that every mid-turn steering message creates a new turn. Never scan session event logs for identity. No scope or signal means a live, uncached preview.
+
+Read volatile settings every time and use their serialized values as the cache revision, so explicit changes (including disable) take effect immediately. Browser POST/DELETE reports do not invalidate the current turn; HTTP previews stay live and the next turn picks up the latest report. Always return the full cached text, including cached empty text: returning empty merely on a later step would withdraw the contribution from the Host's complete snapshot. This freezes only this plugin's bytes, not Host permission/cwd/runtime facts or request emission.
+
+Regression coverage uses real SystemPrompt assemble/refreshContext, real Loader settings commits, a controlled clock and the HTTP snapshot handler to verify turn refresh, scope isolation, settings invalidation, browser updates, disable/re-enable and no-identity previews.
+
 ## Invariant
 
 DSH requires all model-visible input to remain reconstructable. The per-assembly snapshot is a sourced runtime-context entry in the request (auditable), not a chat message pinned into history; it must not be treated as invisible to request audit logs.

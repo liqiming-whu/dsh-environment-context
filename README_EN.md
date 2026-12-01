@@ -19,7 +19,7 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 `--allow-build` permits the Git source package to run its `prepare` build; `--trust-lockfile` skips the lockfile supply-chain verification (versions published less than 24 hours ago trip pnpm's `minimumReleaseAge` gate — drop it if your pnpm does not accept the flag). The desktop app uses the profile name `desktop` (`web` for `dsh web`); replace `--profile` to match how you run DSH. Restart DSH, refresh the address `dsh web` prints, and open **Settings → Environment Context**.
 
 > [!NOTE]
-> **Cache hit rate: no longer affected.** Environment state is injected as a runtime context snapshot appended to the tail of the model input, while the system prompt stays byte-stable. Measured on DSH 0.2.x + DeepSeek, the prefix-cache hit rate holds at 95%–99% after this change (before it, the second-resolution timestamp inside the system prompt forced a 0% hit rate). Time, weather, and battery still refresh on every snapshot; the changing bytes simply live at the tail and never re-bill the whole prefix.
+> **Cache hit rate: no longer affected.** Environment state is injected as a runtime context snapshot appended to the tail of the model input, while the system prompt stays byte-stable. Measured on DSH 0.2.x + DeepSeek, the prefix-cache hit rate holds at 95%–99% after this change (before it, the second-resolution timestamp inside the system prompt forced a 0% hit rate). Time, weather, and battery refresh on each execution turn; the changing bytes simply live at the tail and never re-bill the whole prefix.
 
 ## Features
 
@@ -38,9 +38,11 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 
 ## Injection and privacy
 
-The plugin uses DSH's official `systemPrompt.context()` to register one ordered runtime context (`name: environment-context`, default `order: 20`). On every prompt assembly the Host calls that provider, renders the latest environment snapshot, and appends it as a sourced user-role snapshot at the tail of the model input (`source.form = "snapshot"`). It never rewrites the system prompt and never calls `agent.inject()`. DSH still records the assembled model-visible request for replay and audit.
+The plugin uses DSH's official `systemPrompt.context()` to register one ordered runtime context (`name: environment-context`, default `order: 20`). The Host still calls the provider on every assembly, but the plugin caches the complete text by `scope + signal`: the first assembly of each execution turn samples time and environment; tool steps and admission refreshes reuse that text, and the next turn resamples. The Host appends the full contribution as a sourced user-role snapshot at the tail of the model input (`source.form = "snapshot"`). It never rewrites the system prompt and never calls `agent.inject()`. DSH still records the assembled model-visible request for replay and audit.
 
-That is the point: the system-prompt prefix stays byte-stable and the prefix cache keeps working, while environment data still refreshes every turn — the changing bytes land in the trailing snapshot only.
+A turn means a Host execution turn: a normal new user turn resamples, while steering merged into an already-running turn does not. Explicit settings changes (including disabling injection) take effect on the next assembly. Browser reports and clears wait for the next turn; HTTP/UI previews remain live. Calls without a scope or signal retain live behavior.
+
+This stabilizes only this plugin's contribution. It does not stop the Host from producing per-request snapshots or freeze permissions, cwd, or other context. Later requests must still return the complete cached text, not an empty string that would withdraw the contribution.
 
 That section is registered with `interpolate: false`: snapshot text (place names, weather wording, a custom device name) is never resolved as a `{{variable}}`, so external data cannot be mistaken for a prompt variable.
 

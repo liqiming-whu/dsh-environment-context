@@ -39,9 +39,11 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 
 ## 注入方式
 
-插件使用 DSH 官方 `systemPrompt.context()` 注册单一有序运行时上下文（`name: environment-context`，默认 `order: 20`）。每次提示组装时，Host 都会调用该 provider 生成最新的环境快照，并作为带来源的 user 角色快照追加到模型输入尾部（DSH 侧对应 `source.form = "snapshot"`）；它不会修改系统提示文本，也不调用 `agent.inject()`。
+插件使用 DSH 官方 `systemPrompt.context()` 注册单一有序运行时上下文（`name: environment-context`，默认 `order: 20`）。Host 仍在每次提示组装时调用 provider，但插件按 `scope + signal` 缓存完整文本：每个宿主执行轮首次组装采样时间和环境，同轮工具步骤及请求准入刷新复用原文，下一轮重新采样。完整贡献仍交由 Host 作为带来源的 user 角色快照追加到模型输入尾部（DSH 侧对应 `source.form = "snapshot"`）；它不会修改系统提示文本，也不调用 `agent.inject()`。
 
-这样做的收益：系统提示前缀保持字节级稳定，前缀缓存可以正常复用；环境信息照旧每轮更新，但变化只落在尾部快照上。
+这里的“轮”是宿主执行轮：普通新用户回合会更新，执行途中合入同轮的 steering 消息不会强制更新。保存设置（包括关闭注入）在下一次组装立即生效；浏览器定时上报与清空数据留到下一轮，设置页和 HTTP 预览仍实时更新。无 `scope` 或 `signal` 的预览/旧宿主调用保持实时行为。
+
+这样做保持本插件同轮文本稳定，并不取消 Host 的逐请求快照，也不冻结权限、工作目录等其他上下文；后续请求仍返回完整贡献，不能用空字符串“跳过注入”，否则会从完整快照中撤回信息。
 
 该上下文以 `interpolate: false` 注册：快照文本（地点名、天气描述、自定义设备名）不会被当作 `{{变量}}` 解析，避免外部数据被误读为提示变量。
 
