@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — 2026-12-11
+
+- Report browser data for the visible conversation rather than only while the settings page is open. Bind reports to a session and the collection settings that produced them; an anonymous request never selects a different session's last report.
+- Suppress expired location, weather and battery readings with a timestamp at sampling time. A new report for an explicitly changed collection source can fill that turn's pending data without invalidating every tool step on ordinary updates.
+- Keep the reporting browser's clock separate from a manual weather city's time zone.
+
 ## 0.6.0 — 2026-12-02
 
 - 动态运行时上下文改为**每个执行轮采样一次**：同一轮内多次组装复用同一份文本，下一轮才刷新。此前每次组装都会重新取时间/天气，导致同轮工具步骤之间文本反复变化。

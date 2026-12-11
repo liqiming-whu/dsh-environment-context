@@ -2,24 +2,24 @@
 
 [English](README_EN.md)
 
-为 DeepSeek Harness 提供实时环境上下文：时间、天气、地点、电量和设备信息。插件在 DSH 原生设置面板中注册“环境上下文”页面，并通过运行时上下文快照注入当前状态：快照作为尾部数据追加到模型输入，系统提示前缀保持稳定，因此不再降低前缀缓存命中率。
+为 DeepSeek Harness 提供时间、天气、地点、电量和设备信息。打开会话即可采集，不必常开设置页。模型看到的是该会话的一份运行时上下文快照，而不是不断改写的系统提示。
 
 ## 兼容性
 
-面向 **DSH 0.2.0-rc.2**。用户设置是插件 `Config` 上的 volatile 字段，Host 在每次提示组装时通过插件条目读取，因此**保存设置后下一次模型请求即生效，无需新建会话，也不会因此重启插件**；安装或更新插件本身仍需重启 `dsh web` / 桌面应用并硬刷新页面。0.3.x 及更早版本对应 DSH 0.1.x 的设置接口，不适用于 0.2。
+**0.7.0** 以 **DSH 0.2.2-rc.5** 为兼容基线。用户设置是插件 `Config` 的 volatile 字段，保存后无需重启插件或新建会话。显示开关在下次组装时生效；改变采集条件后，新数据须等待该会话首份匹配报告。0.3.x 及更早版本使用的是 DSH 0.1.x 的设置接口。
 
 ## 安装
 
-使用 DSH 官方 GitHub 插件安装格式（不指定版本号，默认安装仓库最新版）：
+把 [v0.7.0 预编译安装包](https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.0/dsh-environment-context-0.7.0.tgz) 的链接粘贴到 DSH 的「插件 → 添加插件」；无需在本机构建。也可以用命令行安装：
 
 ```powershell
-dsh plugin --profile web add --allow-build=dsh-environment-context github:liqiming-whu/dsh-environment-context --trust-lockfile
+dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.0/dsh-environment-context-0.7.0.tgz
 ```
 
-`--allow-build` 允许 Git 源码包执行 `prepare` 构建脚本；`--trust-lockfile` 跳过 lockfile 供应链校验（新发布不足 24 小时的版本会触发 pnpm 的 `minimumReleaseAge` 拦截，你的 pnpm 不接受该选项时可去掉）。桌面应用使用的 profile 名是 `desktop`（`dsh web` 为 `web`），请按实际运行方式替换 `--profile`。安装后重启 DSH，刷新 `dsh web` 打印的地址，点击左侧底部 **设置** → **环境上下文**。
+桌面使用 `desktop`；若使用 `dsh web`，请将 profile 改为 `web`。安装后按宿主提示重新加载，再到 **设置 → 环境上下文** 检查。
 
 > [!NOTE]
-> **缓存命中率：已不再受影响。** 环境状态通过运行时上下文快照注入，追加在模型输入尾部，系统提示（system prompt）本身保持字节级稳定。实测在本机 DSH 0.2.x + DeepSeek 上，优化后单轮请求的前缀缓存命中率稳定在 95%–99%（优化前因系统提示内含秒级时间，命中率恒为 0%）。快照内容（时间、天气、电量）照旧逐轮更新，只是变化落在尾部，不会让整段前缀重新计费。
+环境文本追加在模型输入尾部，不把逐秒变化的时间写入系统提示前缀。这样可避免本插件使此前缀失效，但不保证特定模型或请求的缓存命中率。
 
 ## 功能
 
@@ -31,17 +31,24 @@ dsh plugin --profile web add --allow-build=dsh-environment-context github:liqimi
 - 地点：手动城市或浏览器 Geolocation 自动定位；不使用代理地址或公网 IP。
 - 反向地址解析：Nominatim、BigDataCloud、Photon；自动模式固定按 Nominatim → BigDataCloud → Photon 容错。
 - 地址缓存键包含反向解析供应商，天气缓存键包含天气供应商和坐标，避免跨源混用。
-- 刷新失败只复用同键旧缓存并标记 stale；电量失败不复用旧值。
+- 刷新失败时，天气和地点只可回退到同键旧缓存，并标注状态；Host 仍检查字段本身是否过期。电量采集失败不沿用旧值。
 - 地点、天气状况、温度、体感、湿度、风速可分别开关。
 - 电量、充电状态、系统设备名称、型号、平台及自定义设备名称。
-- 动态注入预览、错误与警告状态、立即测试并强制刷新。
+- 设置页提供预览、诊断和手动强制刷新；正常采集不依赖设置页。
 - 自动定位时才显示反向地址解析设置；手动模式只显示城市输入。
+
+## 哪个会话的数据会被使用？
+
+- **采集端**是正在显示会话的网页。会话可见、配置就绪且插件开启时，客户端在首次显示、恢复可见或获得焦点时尝试采集，并约每分钟尝试刷新；并发请求去重，天气和地点仍按各自缓存周期取数。隐藏或关闭网页后不会改由 Host 轮询。新建空白会话的会话栏可能尚未挂载，因此首条请求不保证有天气或电量。自动定位未经授权时不会通过定时采集弹出请求，可在设置页手动测试并授权。
+- **归属**由 `sessionId` 和采集设置指纹 `collectionKey` 共同决定。同一会话在两台设备上打开时，取当前设置下采样时间较新的有效报告，不按请求到达顺序，也不能判断哪台设备正在发消息。不同会话不互相借用地点、电量或浏览器时区。
+- **无会话时**不选择任何浏览器报告。未带 `sessionId` 的 `GET /api/environment-context/snapshot` 不返回其他会话的报告；无法关联会话的模型请求只用 Host 时钟及配置回退，浏览器读数缺失时显示不可用或省略。独立设置页的手动测试只能本地预览，不会写入任意会话。
+- **过期按字段算**，不是看最后一次 POST：电量有效期为 3 分钟；天气和地点分别使用 `weatherRefreshMinutes`（默认 30 分钟）和 `locationRefreshMinutes`（默认 10 分钟）。达到期限时不再把旧读数当现值；客户端重发旧读数不能给它续期。采样时的当前时间由 Host 时钟提供，按报告中的有效浏览器时区显示；缺失时使用 Host 本地时区。手动查询异地天气不会切换当前时间或星期。
 
 ## 注入方式
 
 插件使用 DSH 官方 `systemPrompt.context()` 注册单一有序运行时上下文（`name: environment-context`，默认 `order: 20`）。Host 仍在每次提示组装时调用 provider，但插件按 `scope + signal` 缓存完整文本：每个宿主执行轮首次组装采样时间和环境，同轮工具步骤及请求准入刷新复用原文，下一轮重新采样。完整贡献仍交由 Host 作为带来源的 user 角色快照追加到模型输入尾部（DSH 侧对应 `source.form = "snapshot"`）；它不会修改系统提示文本，也不调用 `agent.inject()`。
 
-这里的“轮”是宿主执行轮：普通新用户回合会更新，执行途中合入同轮的 steering 消息不会强制更新。保存设置（包括关闭注入）在下一次组装立即生效；浏览器定时上报与清空数据留到下一轮，设置页和 HTTP 预览仍实时更新。无 `scope` 或 `signal` 的预览/旧宿主调用保持实时行为。
+这里的“轮”是宿主执行轮：新轮重采样，同轮内合入的 steering 不单独刷新。显示设置或禁用在下次组装时生效。若更改了采集设置（如手动城市、供应商、刷新间隔），先弃用旧报告；该会话首份匹配新 `collectionKey` 的报告可在同轮下一次组装补齐数据。之后的定时 POST 不打断同轮缓存，普通上报或清空的效果在下一轮采样时体现。HTTP 报告预览不受轮缓存约束；无 `scope` 或 `signal` 时实时组装，但不会绕过会话隔离。
 
 这样做保持本插件同轮文本稳定，并不取消 Host 的逐请求快照，也不冻结权限、工作目录等其他上下文；后续请求仍返回完整贡献，不能用空字符串“跳过注入”，否则会从完整快照中撤回信息。
 
@@ -91,7 +98,7 @@ Model: <Device model>
 Platform: Microsoft Windows 11
 ```
 
-语言会随浏览器提交的最新环境快照更新。地点、天气状况和风向按语言分别请求并使用独立缓存，避免中英文缓存混用。
+注入语言优先采用该会话匹配报告中的浏览器首选语言；没有可用报告或语言信息时才用配置回退。地点、天气状况和风向按语言分别请求、缓存。
 
 ## 系统与浏览器接口
 
@@ -102,7 +109,7 @@ Platform: Microsoft Windows 11
 
 ## 隐私
 
-手动地点发送给 Open-Meteo Geocoding。自动坐标发送给手动选定的天气/反向地址解析源；启用自动模式时会严格按文档顺序逐个请求，成功后停止。电量与设备摘要仅通过同源接口进入当前 DSH Host 内存，Host 重启即消失，不写入聊天消息。
+手动城市名发送给 Open-Meteo Geocoding；天气查询会将对应坐标发给选定的天气服务，自动定位还会将坐标发给反向地址解析服务。自动选择供应商时按上述顺序尝试，成功即停止。电量来自上报浏览器；系统设备名、型号和平台来自 DSH Host，不一定是浏览器所在设备。Host 的报告缓存在内存中，重启即失效；已经进入模型请求的字段仍属于该请求的审计记录。会话归属用于防止串用，不是设备身份认证或访问控制。
 
 ## 开发与验证
 
@@ -112,7 +119,7 @@ pnpm run check
 pnpm pack
 ```
 
-项目包含格式化、客户端注册、天气回退、反向地址解析顺序和构建产物测试；另覆盖 DSH 0.2 设置迁移：用 `@deepseek-ai/dsh-settings` 自己的 `volatileForm`/`projectForm`/`plainConfig` 复现宿主表单投影后按浏览器方式解码，真调用 `ctx.settings.update()` 并作用于**真实 Loader 条目**（走 `Entry._commitVolatile` 的原地提交，测试断言其 `loader/volatile-update` 事件、下一次组装就渲染新值、且插件只 apply 一次；仅 profile YAML 持久化与 root-Include reconcile 为替身），驱动真实 `systemPrompt` 服务组装运行时上下文快照，并通过 `ModuleLoader` 协议加载实际客户端包（检查只引用 `react`、注册 `settings.section`、`interpolate: false` 与快照文本不被插值）。
+验证覆盖 Host 的设置表单与真实 Loader 条目、`systemPrompt` 组装、浏览器模块加载，以及天气和反向地址解析回退。核对 0.7.0 行为时，可用两个会话分别上报，再验证匿名预览、字段过期、同轮定时上报和更换采集设置后的首份匹配报告。
 
 ## 许可证
 

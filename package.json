@@ -1,6 +1,7 @@
 {
   "name": "dsh-environment-context",
-  "version": "0.6.0",
+  "version": "0.7.0",
+  "engines": { "dsh": ">=0.2.2-rc.5 <0.3.0-0" },
   "description": "Real-time weather, location, battery, and system-device context for DeepSeek Harness",
   "keywords": ["deepseek-harness", "dsh", "dsh-plugin", "weather", "geolocation", "context"],
   "repository": { "type": "git", "url": "git+https://github.com/liqiming-whu/dsh-environment-context.git" },
@@ -26,8 +27,8 @@
   "scripts": {
     "build": "tsdown",
     "watch": "tsdown --watch",
-    "check": "tsc --noEmit && pnpm run build && node test/context.test.mjs && node test/weather.test.mjs",
-    "test": "pnpm run build && node test/context.test.mjs && node test/weather.test.mjs",
+    "check": "tsc --noEmit && pnpm test",
+    "test": "pnpm run build && node --test test/*.test.mjs",
     "prepare": "pnpm run build"
   },
   "peerDependencies": {

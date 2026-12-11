@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { Readable } from 'node:stream'
+import { collectionKey } from '../src/collection-key.ts'
+import { REPORT_RETENTION_MS, SessionReports } from '../src/session-reports.ts'
+import { systemHandler } from '../src/system-route.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt, joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
@@ -24,15 +27,15 @@ assert.equal(classifyEnvironmentLanguage('cmn-CN'), 'en')
 assert.equal(classifyEnvironmentLanguage('not_a_locale'), 'en')
 assert.equal(classifyEnvironmentLanguage(''), undefined)
 
-const text = formatEnvironment({ capturedAt: '2026-01-01T00:00:00Z', locale: 'zh-Hant', time: { timeZone: 'Asia/Shanghai' }, location: { label: '武汉 / 湖北 / 中国' }, weather: { condition: '晴', temperature: 30, feelsLike: 35, humidity: 80, windSpeed: 8, windDirection: '北' }, battery: { percentage: 100, charging: true }, device: { platform: 'Windows' } }, s, new Date('2026-08-18T13:00:00Z'))
+const text = formatEnvironment({ capturedAt: '2026-08-18T13:00:00Z', locale: 'zh-Hant', time: { timeZone: 'Asia/Shanghai' }, location: { label: '武汉 / 湖北 / 中国' }, weather: { condition: '晴', temperature: 30, feelsLike: 35, humidity: 80, windSpeed: 8, windDirection: '北' }, battery: { percentage: 100, charging: true }, device: { platform: 'Windows' } }, s, new Date('2026-08-18T13:00:00Z'))
 for (const part of ['【现实环境信息】', '地点：武汉 / 湖北 / 中国', '天气：晴', '温度：30°C（体感：35°C）', '湿度：80%', '电量：100%', '设备名称：我的电脑']) assert.ok(text.includes(part), `Chinese prompt missing ${part}`)
-const english = formatEnvironment({ capturedAt: '2026-01-01T00:00:00Z', locale: 'fr-FR', time: { timeZone: 'Europe/Paris' }, location: { label: 'Paris / Île-de-France / France' }, weather: { condition: 'Clear sky', temperature: 24, feelsLike: 25, humidity: 45, windSpeed: 12, windDirection: 'NW' }, battery: { percentage: 80, charging: false }, device: { name: 'WORKSTATION', model: 'Example Model', platform: 'Windows 11' } }, { ...s, customDeviceName: '' }, new Date('2026-08-18T13:00:00Z'))
+const english = formatEnvironment({ capturedAt: '2026-08-18T13:00:00Z', locale: 'fr-FR', time: { timeZone: 'Europe/Paris' }, location: { label: 'Paris / Île-de-France / France' }, weather: { condition: 'Clear sky', temperature: 24, feelsLike: 25, humidity: 45, windSpeed: 12, windDirection: 'NW' }, battery: { percentage: 80, charging: false }, device: { name: 'WORKSTATION', model: 'Example Model', platform: 'Windows 11' } }, { ...s, customDeviceName: '' }, new Date('2026-08-18T13:00:00Z'))
 for (const part of ['[Current environment]', 'Local time:', 'Time zone: Europe/Paris', 'Weekday: Tuesday', 'Location: Paris / Île-de-France / France', 'Weather: Clear sky', 'Temperature: 24°C (feels like 25°C)', 'Humidity: 45%', 'Wind: 12 km/h NW', 'Battery: 80%', 'Charging: no', 'Name: WORKSTATION']) assert.ok(english.includes(part), `English prompt missing ${part}`)
 assert.ok(!english.includes('【现实环境信息】'), 'non-Chinese browser locale must not use Chinese injection')
 
 // --- DSH 0.2 settings model -------------------------------------------------
 const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(packageJson.version, '0.6.0')
+assert.equal(packageJson.version, '0.7.0')
 assert.equal(SETTINGS_NAMESPACE, 'environment-context')
 assert.deepEqual(Object.keys(expectedDefaults).sort(), [...settingsKeys].sort())
 assert.deepEqual(readSettings(Config({})), expectedDefaults)
@@ -161,48 +164,166 @@ assert.ok(injected.text.includes('设备名称：我的电脑'))
 // Execution-turn identity is the Host's stable scope + AbortSignal. Exercise the
 // real assembly AND admission refresh, rather than just the cache helper.
 const RealDate = globalThis.Date
-let clock = RealDate.parse('2026-08-18T13:00:00Z')
+let clock = RealDate.now() + 1_000
+const iso = (ms = clock) => new RealDate(ms).toISOString()
 globalThis.Date = class extends RealDate {
   constructor(...args) { super(...(args.length ? args : [clock])) }
   static now() { return clock }
 }
 try {
-  const scopeA = {}, scopeB = {}
-  const firstTurn = { scope: scopeA, signal: new AbortController().signal }
+  // Every visible browser polls the same /system handler. Exercise the actual HTTP
+  // handler with a delayed device reader (no platform dependency or real CIM calls).
+  {
+    let reads = 0, gate = Promise.withResolvers()
+    const makeHandler = () => systemHandler(() => { reads++; return gate.promise })
+    const handler = makeHandler()
+    const get = async (route = handler, method = 'GET') => {
+      let body
+      const res = { setHeader() {}, end(text) { body = JSON.parse(text) } }
+      await route({ method }, res)
+      return { status: res.statusCode, body }
+    }
+    const sample = errors => ({ device: { name: 'Test Host', model: 'M', platform: 'P', architecture: 'x64' }, errors })
+    assert.equal((await get(handler, 'POST')).status, 405)
+    const parallel = [get(), get(), get()]
+    await Promise.resolve()
+    assert.equal(reads, 1, 'concurrent GETs share one in-flight Host read')
+    gate.resolve(sample({}))
+    const answers = await Promise.all(parallel)
+    assert.ok(answers.every(answer => answer.status === 200 && answer.body.device.name === 'Test Host'))
+    clock += 15 * 60_000 - 1
+    await get()
+    assert.equal(reads, 1)
+    clock += 1
+    gate = Promise.withResolvers()
+    gate.resolve(sample({ device: 'CIM unavailable' }))
+    assert.equal((await get()).body.errors.device, 'CIM unavailable')
+    assert.equal(reads, 2, 'success cache expires after fifteen minutes')
+    clock += 29_999
+    await get()
+    assert.equal(reads, 2, 'a degraded device result gets a short backoff')
+    clock += 1
+    gate = Promise.withResolvers()
+    const rejected = get()
+    gate.reject(new Error('device lookup failed'))
+    assert.equal((await rejected).status, 503)
+    assert.equal((await get()).status, 503)
+    assert.equal(reads, 3)
+    clock += 30_000
+    gate = Promise.withResolvers()
+    gate.resolve(sample({}))
+    assert.equal((await get()).status, 200)
+    assert.equal(reads, 4, 'failed read is retried after thirty seconds')
+    await get(makeHandler())
+    assert.equal(reads, 5, 'a new plugin instance starts with an independent device cache')
+  }
+  // Real Host passes the Agent as scope. Its public id equals the SessionId.
+  const agentScope = id => ({ id, session: { id } })
+  const scopeA = agentScope('session-A'), scopeB = agentScope('session-B')
+  const fresh = scope => ({ scope, signal: new AbortController().signal })
+  const firstTurn = fresh(scopeA)
   const envText = value => renderContextSections(value).find(row => row.name === 'environment-context')?.text ?? ''
-  const requestSnapshot = async (method, body) => {
-    const req = Object.assign(Readable.from([JSON.stringify(body ?? {})]), { method })
+  const text = async identity => envText(await ctx.systemPrompt.assemble(identity))
+  const request = async (method, id, body, expected = 200) => {
+    const url = '/api/environment-context/snapshot' + (id === undefined ? '' : `?sessionId=${encodeURIComponent(id)}`)
+    const req = Object.assign(Readable.from([JSON.stringify(body ?? {})]), { method, url })
     let result
-    const res = { setHeader() {}, end(text) { result = JSON.parse(text) } }
+    const res = { setHeader() {}, end(value) { result = JSON.parse(value) } }
     await routes.get('/api/environment-context/snapshot')(req, res)
-    assert.equal(res.statusCode, 200)
+    assert.equal(res.statusCode, expected, `${method} ${url}: ${JSON.stringify(result)}`)
     return result
   }
+  const report = (marker, at = clock, key = collectionKey(readSettings(fiber.config))) => ({
+    capturedAt: iso(at), collectionKey: key, locale: 'zh-CN', location: { label: marker },
+    weather: { condition: marker }, battery: { percentage: 12, charging: false },
+  })
   const first = await ctx.systemPrompt.assemble(firstTurn)
   const original = envText(first)
   clock += 61_000
-  await requestSnapshot('POST', { capturedAt: new RealDate(clock).toISOString(), locale: 'zh-CN', weather: { condition: 'turn-two-weather' }, battery: { percentage: 12, charging: false } })
-  assert.equal(envText(await ctx.systemPrompt.assemble(firstTurn)), original, 'tool steps retain the full first snapshot')
-  assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), original, 'admission refresh must retain it too')
-  assert.ok((await requestSnapshot('GET')).prompt.includes('turn-two-weather'), 'HTTP preview stays live')
-  const second = envText(await ctx.systemPrompt.assemble({ scope: scopeA, signal: new AbortController().signal }))
-  assert.notEqual(second, original, 'new turn resamples time and browser data')
-  assert.ok(second.includes('turn-two-weather'))
-  assert.equal(envText(await ctx.systemPrompt.assemble({ scope: scopeB, signal: firstTurn.signal })), second, 'different scopes never share text')
-  assert.equal(envText(await ctx.systemPrompt.assemble({ scope: scopeA })), second, 'no signal means live preview')
-  assert.equal(envText(await ctx.systemPrompt.assemble({ signal: firstTurn.signal })), second, 'no scope means live preview')
+  assert.equal((await request('POST', scopeA.id, report('A-first'))).accepted, true)
+  assert.equal(await text(firstTurn), original, 'ordinary report must not invalidate a running turn that began before the first sample')
+  assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), original)
+  assert.ok((await request('GET', scopeA.id)).prompt.includes('A-first'))
+  const secondTurn = fresh(scopeA)
+  assert.ok((await text(secondTurn)).includes('A-first'))
+  await request('POST', scopeB.id, report('B-only'))
+  const b = await text({ scope: scopeB, signal: secondTurn.signal })
+  assert.ok(b.includes('B-only') && !b.includes('A-first'), 'shared signal is not a shared report source')
+  assert.ok((await text({ scope: scopeA })).includes('A-first'), 'identified no-signal preview stays live')
+  assert.ok(!(await text({ signal: secondTurn.signal })).includes('A-first'), 'unknown scope does not borrow a browser')
+  assert.ok(!(await text(fresh({ id: scopeA.id }))).includes('A-first'), 'an unrelated scope with a coincidentally matching id is not an Agent')
+  assert.equal((await request('GET')).snapshot, null)
+  await request('POST', undefined, report('unscoped'), 400)
+  await request('DELETE', undefined, undefined, 400)
+  clock += 1_000
+  assert.equal((await request('POST', scopeA.id, report('newer'))).accepted, true)
+  assert.equal((await request('POST', scopeA.id, report('out-of-order', clock - 1))).accepted, false)
+  assert.ok((await request('GET', scopeA.id)).prompt.includes('newer'))
+  assert.ok((await text(secondTurn)).includes('A-first'))
+
+  const oldKey = collectionKey(readSettings(fiber.config))
+  await ctx.settings.update('environment-context', { manualLocation: 'London' })
+  const switched = await text(secondTurn)
+  assert.ok(!switched.includes('A-first') && !switched.includes('newer'), 'new configuration must not render the old city')
+  assert.equal((await request('GET', scopeA.id)).snapshot, null)
+  await request('POST', scopeA.id, report('old-city-late', clock, oldKey), 409)
+  clock += 1_000
+  await request('POST', scopeA.id, report('London-first'))
+  const matched = envText(ctx.systemPrompt.refreshContext(await ctx.systemPrompt.assemble(secondTurn), secondTurn))
+  assert.ok(matched.includes('London-first'), 'first matching report fills pending sample in same turn')
+  clock += 1_000
+  await request('POST', scopeA.id, report('London-periodic'))
+  assert.equal(await text(secondTurn), matched, 'further ordinary reports wait until next turn')
   await ctx.settings.update('environment-context', { customDeviceName: 'same-turn-setting' })
-  assert.ok(envText(await ctx.systemPrompt.assemble(firstTurn)).includes('same-turn-setting'), 'explicit settings invalidate within the same turn')
+  const reformatted = await text(secondTurn)
+  assert.ok(reformatted.includes('same-turn-setting'), 'render-only settings are immediately visible')
+  await request('DELETE', scopeA.id)
+  assert.equal(await text(secondTurn), reformatted, 'ordinary DELETE must not withdraw a frozen sample')
+  assert.ok(!(await text(fresh(scopeA))).includes('London-periodic'))
+  assert.equal((await request('POST', scopeA.id, report('delayed-before-delete', clock - 1))).accepted, false)
+  clock += 1_000
+  const beforeDisable = report('before-disable')
+  assert.equal((await request('POST', scopeA.id, beforeDisable)).accepted, true)
+  clock += 1_000
   await ctx.settings.update('environment-context', { enabled: false })
-  assert.equal(envText(await ctx.systemPrompt.assemble(firstTurn)), '')
-  assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), '', 'disable is not masked by a cached snapshot')
+  assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), '')
+  assert.equal((await request('GET', scopeA.id)).snapshot, null)
+  await request('POST', scopeA.id, beforeDisable, 409)
   await ctx.settings.update('environment-context', { enabled: true })
-  const reenabled = envText(await ctx.systemPrompt.assemble(firstTurn))
-  assert.ok(reenabled.includes('same-turn-setting'))
-  await requestSnapshot('DELETE')
-  assert.equal(envText(await ctx.systemPrompt.assemble(firstTurn)), reenabled, 'browser removal waits for the next turn')
-  assert.ok(!envText(await ctx.systemPrompt.assemble({ scope: scopeA, signal: new AbortController().signal })).includes('turn-two-weather'))
-  assert.equal(pluginApplies, 1, 'turn caching requires no plugin restart')
+  assert.equal((await request('POST', scopeA.id, beforeDisable)).accepted, false, 're-enable cannot resurrect an earlier report')
+  assert.ok(!(await text(secondTurn)).includes('before-disable'))
+  clock += 1_000
+  await request('POST', scopeA.id, report('after-enable'))
+  assert.ok((await text(secondTurn)).includes('after-enable'))
+  // Two setting saves without an intervening request still clear old data.
+  await ctx.settings.update('environment-context', { enabled: false })
+  await ctx.settings.update('environment-context', { enabled: true })
+  assert.equal((await request('GET', scopeA.id)).snapshot, null)
+  clock += 1_000
+  await request('POST', scopeB.id, report('expire-me'))
+  const capturedAt = iso(), agingTurn = fresh(scopeB), beforeExpiry = await text(agingTurn)
+  clock += 31 * 60_000
+  const diagnostic = await request('GET', scopeB.id)
+  for (const field of ['battery', 'weather', 'location']) {
+    assert.equal(diagnostic.snapshot[field].stale, true, `${field} must be marked stale without another POST`)
+    assert.equal(diagnostic.snapshot[field].expired, true)
+    assert.equal(diagnostic.snapshot[field].fetchedAt, capturedAt)
+  }
+  assert.equal(diagnostic.snapshot.battery.percentage, 12, 'raw value remains available only for diagnostics')
+  assert.ok(!diagnostic.prompt.includes('expire-me') && !diagnostic.prompt.includes('12%'), 'preview prompt omits expired values')
+  assert.equal(await text(agingTurn), beforeExpiry, 'diagnostic read must not withdraw frozen same-turn text')
+  assert.ok(!(await text(fresh(scopeB))).includes('expire-me'))
+  clock += REPORT_RETENTION_MS
+  assert.equal((await request('GET', scopeB.id)).snapshot, null, 'expire retained browser data without new writes')
+  assert.equal((await request('POST', scopeB.id, report('too-old', clock - REPORT_RETENTION_MS))).accepted, false)
+  const store = new SessionReports()
+  assert.equal(store.get(scopeA.id), undefined)
+  assert.equal(store.accept(scopeA.id, report('previous instance', clock - 1)), false, 'new Host will not replay browser captures from the old instance')
+  clock += 1_000
+  for (let n = 0; n < 129; ++n) store.accept(String(n), report(`cap-${n}`))
+  assert.equal(store.get('0'), undefined, 'new sessions cannot grow retained state without bound')
+  assert.ok(store.get('128')?.report)
+  assert.equal(pluginApplies, 1, 'turn caching and source changes require no plugin restart')
 } finally {
   globalThis.Date = RealDate
 }
@@ -221,24 +342,29 @@ const bundle = await fs.readFile(new URL('../lib/client.cjs', import.meta.url), 
 for (const part of ['open-meteo', 'met-norway', 'wttr.in', 'nominatim', 'bigdatacloud', 'photon', 'settings.section', '立即测试并强制刷新', 'Test now and force refresh', 'Environment Context', 'Weather provider', 'Auto (Open-Meteo', 'navigator.language']) assert.ok(bundle.includes(part), `bundle missing ${part}`)
 assert.ok(!bundle.includes('注入位置'), 'obsolete placement setting remains')
 
-let loaded
-const require = createRequire(import.meta.url)
+// Drive the actual registrations in the built bundle, without network or OS sensors.
+let loaded, headerCleanup, watchDisposer, configChanged
+const require = createRequire(import.meta.url), events = new EventTarget(), docEvents = new EventTarget()
+Object.assign(events, { __ModuleLoader__: { load: d => { loaded = d } },
+  setInterval(cb, ms) { assert.equal(ms, 60_000); timers.add(cb); return cb }, clearInterval(cb) { timers.delete(cb) } })
+Object.assign(docEvents, { visibilityState: 'visible' })
+const calls = [], timers = new Set(), flushClient = () => new Promise(resolve => setImmediate(resolve))
 vm.runInNewContext(bundle, {
-  window: { __ModuleLoader__: { load: definition => { loaded = definition } } },
-  navigator: { language: 'zh-CN', languages: ['zh-CN'] },
-  TextEncoder,
+  window: events, document: docEvents, navigator: { language: 'zh-CN', languages: ['zh-CN'] }, TextEncoder, AbortController, AbortSignal, console,
+  fetch: async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({ accepted: true }) } },
 })
 assert.equal(loaded.id, 'dsh-environment-context')
 const client = loaded.factory(id => {
   assert.ok(id === 'react' || id.startsWith('react/'), `cross-plugin runtime import: ${id}`)
+  if (id === 'react') return { ...require(id), useLayoutEffect: setup => { headerCleanup = setup() } }
   return require(id)
 })
 assert.deepEqual(Array.from(client.inject), ['slots', 'configForms'])
 assert.deepEqual(Object.keys(client.defaults).sort(), [...settingsKeys].sort())
 assert.deepEqual({ ...client.defaults }, expectedDefaults)
-const scope = {}
-let registered
-let watchDisposer
+const testConfig = { ...expectedDefaults, injectWeather: false, injectBattery: false, injectDevice: false }
+const scope = { getSnapshot: () => ({ status: 'ready', value: testConfig }), subscribe: f => { configChanged = f; return () => { configChanged = null } } }
+const registrations = new Map()
 const fakeCtx = {
   effect: setup => { watchDisposer = setup() },
   configForms: {
@@ -249,18 +375,43 @@ const fakeCtx = {
     },
   },
   slots: {
-    inject(slot, register) { assert.equal(slot, 'settings.section'); return register() },
-    register(options, Section) { registered = options; assert.equal(typeof Section, 'function'); return () => {} },
+    inject(slot, register) { assert.ok(['settings.section', 'conversation.session.header.actions'].includes(slot)); return register() },
+    register(options, Component) { registrations.set(options.name, [options, Component]); return () => registrations.delete(options.name) },
   },
 }
 client.apply(fakeCtx)
+const [registered] = registrations.get('settings.section')
 assert.equal(registered.id, 'environment-context')
 assert.equal(registered.order, 35)
 assert.equal(registered.label(), '环境上下文')
 assert.equal(registered.inject().scope, scope)
-assert.equal(typeof watchDisposer, 'function')
-watchDisposer()
-
+assert.equal(timers.size, 0)
+assert.equal(calls.length, 0, 'loading the plugin must not sample before a session is known')
+const [, Header] = registrations.get('conversation.session.header.actions')
+Header({ sessionId: 'session A&x' }) // Do not mount the settings panel at all.
+await flushClient()
+assert.equal(timers.size, 1)
+assert.equal(calls.length, 1)
+assert.equal(calls[0].url, '/api/environment-context/snapshot?sessionId=session%20A%26x')
+assert.equal(calls[0].init.method, 'POST')
+assert.equal(JSON.parse(calls[0].init.body).collectionKey, collectionKey(testConfig))
+for (const cb of timers) cb()
+await flushClient()
+assert.equal(calls.length, 2, 'one periodic publish without the settings page')
+events.dispatchEvent(new Event('pagehide'))
+assert.equal(timers.size, 0)
+events.dispatchEvent(new Event('focus'))
+await flushClient(); assert.equal(calls.length, 2)
+events.dispatchEvent(new Event('pageshow'))
+await flushClient(); assert.equal(calls.length, 3)
+testConfig.enabled = false; configChanged()
+assert.equal(timers.size, 0)
+events.dispatchEvent(new Event('focus'))
+await flushClient(); assert.equal(calls.length, 3, 'disabled client made a request')
+headerCleanup(); watchDisposer()
+assert.equal(registrations.size, 0); assert.equal(configChanged, null)
+events.dispatchEvent(new Event('pageshow'))
+await flushClient(); assert.equal(calls.length, 3, 'disposed client made a request')
 assert.equal(packageJson.exports['./package.json'], './package.json')
 const readme = await fs.readFile(new URL('../README.md', import.meta.url), 'utf8'), readmeEn = await fs.readFile(new URL('../README_EN.md', import.meta.url), 'utf8'), patch = await fs.readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 for (const doc of [readme, readmeEn]) { assert.ok(doc.includes('Microsoft Windows 11')); assert.ok(!doc.includes('MECHREVO')); assert.ok(!doc.includes('YAOSHI')) }

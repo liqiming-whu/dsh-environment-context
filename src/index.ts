@@ -1,10 +1,14 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingMessage } from 'node:http'
+import { reply } from './http-reply.ts'
+import { systemHandler } from './system-route.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
 import '@deepseek-ai/dsh-system-prompt'; import '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
 import '@deepseek-ai/dsh-settings'
-import { formatEnvironment, validateSnapshot, type EnvironmentSettings, type EnvironmentSnapshot } from './context.ts'
+import { annotateSnapshotAge, formatEnvironment, validateSnapshot, type EnvironmentSettings } from './context.ts'
+import { collectionKey } from './collection-key.ts'
+import { SessionReports, validSessionId } from './session-reports.ts'
 import { readSystemEnvironment } from './system.ts'
 import { createTurnTextCache } from './turn-text.ts'
 export { classifyEnvironmentLanguage, formatEnvironment, sanitizeInline, validateSnapshot } from './context.ts'
@@ -27,21 +31,78 @@ export function readSettings(entry:Config):EnvironmentSettings{return{
   weatherProvider:entry.weatherProvider.get(),locationMode:entry.locationMode.get(),reverseGeocodingProvider:entry.reverseGeocodingProvider.get(),manualLocation:entry.manualLocation.get(),weatherRefreshMinutes:entry.weatherRefreshMinutes.get(),locationRefreshMinutes:entry.locationRefreshMinutes.get(),
   injectBattery:entry.injectBattery.get(),showCharging:entry.showCharging.get(),injectDevice:entry.injectDevice.get(),showDeviceName:entry.showDeviceName.get(),showDeviceModel:entry.showDeviceModel.get(),showDevicePlatform:entry.showDevicePlatform.get(),customDeviceName:entry.customDeviceName.get()
 }}
-const MAX_BODY=64*1024
-async function readJson(req:IncomingMessage){let text='';for await(const chunk of req){text+=chunk.toString();if(text.length>MAX_BODY)throw new Error('payload too large')}return JSON.parse(text||'{}')}
-function reply(res:ServerResponse,status:number,body:unknown){res.statusCode=status;res.setHeader('content-type','application/json; charset=utf-8');res.end(JSON.stringify(body))}
-export function apply(ctx:Context,entry:Config){let snapshot:EnvironmentSnapshot|null=null
- // The policy belongs to this plugin and follows Settings replacements; injection never depends on the settings UI.
- ctx.inject(['settings'],child=>{child.effect(()=>child.settings.configure({auto:false},ctx.fiber))})
- ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/api/environment-context/system',handler:async(req,res)=>{if(req.method!=='GET')return reply(res,405,{ok:false,error:'method not allowed'});return reply(res,200,{ok:true,...await readSystemEnvironment(ctx)})}}))
- ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/api/environment-context/snapshot',handler:async(req,res)=>{const config=readSettings(entry);if(req.method==='GET')return reply(res,200,{ok:true,snapshot,prompt:formatEnvironment(snapshot,config),config});if(req.method==='POST')try{const value=validateSnapshot(await readJson(req));if(!value)return reply(res,400,{ok:false,error:'invalid snapshot'});snapshot=value;return reply(res,200,{ok:true,prompt:formatEnvironment(snapshot,config)})}catch(error){return reply(res,400,{ok:false,error:String(error)});}if(req.method==='DELETE'){snapshot=null;return reply(res,200,{ok:true})}return reply(res,405,{ok:false,error:'method not allowed'})}}))
- // Freeze the complete runtime contribution per execution turn, including
- // admission refreshes. Browser reports stay live for previews and the NEXT
- // turn; only explicit settings changes invalidate the current turn's text.
- // Never return '' merely to skip a later step: Host snapshots are complete.
- const turnText=createTurnTextCache()
- ctx.effect(()=>ctx.systemPrompt.context({name:'environment-context',order:entry.sectionOrder,interpolate:false,text:(assembly:AssembleContext)=>{
-   const settings=readSettings(entry)
-   return turnText(assembly,JSON.stringify(settings),()=>formatEnvironment(snapshot,settings))
- }}))
+const MAX_BODY = 64 * 1024
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    const bytes = Buffer.from(chunk)
+    if ((size += bytes.length) > MAX_BODY) throw new Error('payload too large')
+    chunks.push(bytes)
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+}
+
+// DSH's assembleContextFor(agent, signal) sets scope to the public Agent;
+// Agent.id is its SessionId. No ambient foreground tab, parent, or global fallback.
+function assemblySessionId({ scope }: AssembleContext) {
+  if (!scope || !('session' in scope) || !('id' in scope)) return undefined
+  const session = scope.session
+  return session !== null && typeof session === 'object' && 'id' in session && validSessionId(session.id) && session.id === scope.id ? session.id : undefined
+}
+
+export function apply(ctx: Context, entry: Config) {
+  const reports = new SessionReports()
+  const sourceOf = (settings: EnvironmentSettings) => JSON.stringify([settings.enabled, collectionKey(settings)])
+  let source = sourceOf(readSettings(entry))
+  const current = () => {
+    const settings = readSettings(entry)
+    const next = sourceOf(settings)
+    if (next !== source) {
+      source = next
+      reports.changeCollection()
+    }
+    return settings
+  }
+  // Observe e.g. disable/re-enable even if no assembly was requested in between.
+  ctx.on('loader/volatile-update', current)
+  ctx.inject(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/api/environment-context/system', handler: systemHandler(() => readSystemEnvironment(ctx)) }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: '/api/environment-context/snapshot', handler: async (req, res) => {
+    const config = current()
+    const ids = new URL(req.url ?? '/', 'http://localhost').searchParams.getAll('sessionId')
+    if (ids.length > 1 || (ids.length === 1 && !validSessionId(ids[0]))) return reply(res, 400, { ok: false, error: 'invalid sessionId' })
+    const id = ids[0]
+    if (req.method === 'GET') {
+      const snapshot = reports.get(id)?.report ?? null
+      const diagnostic = snapshot === null ? null : annotateSnapshotAge(snapshot, config)
+      return reply(res, 200, { ok: true, snapshot: diagnostic, prompt: formatEnvironment(snapshot, config), config })
+    }
+    if (req.method !== 'POST' && req.method !== 'DELETE') return reply(res, 405, { ok: false, error: 'method not allowed' })
+    if (id === undefined) return reply(res, 400, { ok: false, error: 'sessionId required' })
+    if (req.method === 'DELETE') {
+      reports.clear(id)
+      return reply(res, 200, { ok: true })
+    }
+    const generation = reports.generation
+    try {
+      const body = await readJson(req)
+      const value = validateSnapshot(body)
+      if (!value || !(body && typeof body === 'object' && 'collectionKey' in body && typeof body.collectionKey === 'string')) return reply(res, 400, { ok: false, error: 'invalid report' })
+      const settings = current() // Settings may have changed while receiving the body.
+      if (!settings.enabled || generation !== reports.generation || body.collectionKey !== collectionKey(settings)) return reply(res, 409, { ok: false, error: 'collection settings changed' })
+      const prompt = formatEnvironment(value, settings)
+      const accepted = reports.accept(id, value)
+      return reply(res, 200, { ok: true, accepted, prompt: accepted ? prompt : formatEnvironment(reports.get(id)?.report ?? null, settings) })
+    } catch (error) {
+      return reply(res, 400, { ok: false, error: String(error) })
+    }
+  } }))
+  const turnText = createTurnTextCache()
+  ctx.effect(() => ctx.systemPrompt.context({ name: 'environment-context', order: entry.sectionOrder, interpolate:false, text: (assembly: AssembleContext) => {
+    const settings = current()
+    const row = reports.get(assemblySessionId(assembly))
+    const snapshot = row?.report ?? null
+    return turnText(assembly, JSON.stringify(settings), reports.generation, row?.awaitingReplacement === true, snapshot !== null, () => formatEnvironment(snapshot, settings))
+  } }))
 }

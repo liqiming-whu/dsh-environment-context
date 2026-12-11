@@ -599,8 +599,8 @@ function createStatusService(dependencies = {}) {
                         ? `${result.weather.weatherFallbackErrors.join('；')}；已使用 ${result.weather.source}`
                         : `${result.weather.weatherFallbackErrors.join('; ')}; using ${result.weather.source}`;
                 }
-                if (result.weather.timeZone) result.time.timeZone = result.weather.timeZone;
-                else if (result.location.timeZone) result.time.timeZone = result.location.timeZone;
+                // A forecast may describe a remote city. Its zone belongs to the
+                // weather/location record, never to the reporting browser's clock.
             } catch (error) {
                 errors.weather = safeError(error);
             }

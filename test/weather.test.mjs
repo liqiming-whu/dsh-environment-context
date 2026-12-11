@@ -88,4 +88,15 @@ const autoAddress=createStatusService({requestJson:async url=>{
 const status=await autoAddress({weather:'1',locale:'en-US',provider:'open-meteo',locationMode:'auto',reverseGeocodingProvider:'auto',latitude:'30.66',longitude:'111.43',force:'1'})
 assert.deepEqual(reverse,['nominatim','bigdatacloud','photon'])
 assert.equal(status.location.addressProvider,'photon')
-console.log('weather auto-fallback, localization, and cache-isolation tests passed')
+// Looking up an overseas city must not move the browser clock to that city.
+const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const cityZone = browserZone === 'Europe/Paris' ? 'Asia/Tokyo' : 'Europe/Paris'
+const overseas = createStatusService({ requestJson: async url => {
+  if (url.hostname === 'geocoding-api.open-meteo.com') return { results: [{name:'Test city',latitude:48,longitude:2,timezone:cityZone}] }
+  if (url.hostname === 'api.open-meteo.com') return {timezone:cityZone,current:{weather_code:0}}
+  throw new Error(`unexpected ${url}`)
+}})
+const overseasStatus = await overseas({locationMode:'manual',location:'Test city',provider:'open-meteo'})
+assert.equal(overseasStatus.weather.timeZone, cityZone)
+assert.equal(overseasStatus.time.timeZone, browserZone)
+console.log('weather failover, localization, time zone, and cache-isolation tests passed')
