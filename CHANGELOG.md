@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 — 2026-12-13
+
+- Order reports for a shared session by the single-use capture IDs issued by the Host before collection. A fast browser clock cannot block a later capture, and a delayed upload cannot restore a cleared report.
+- Preserve the age of cached weather and location readings, GPS fixes and battery readings on the Host clock. Collection changes and Host restarts invalidate pending captures.
+- Update the Host and browser plugin together and reload existing tabs. Each session capture now needs one additional request before sensor reads. Unscoped manual previews stay local.
+
 ## 0.7.0 — 2026-12-11
 
 - Report browser data for the visible conversation rather than only while the settings page is open. Bind reports to a session and the collection settings that produced them; an anonymous request never selects a different session's last report.

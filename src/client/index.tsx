@@ -132,6 +132,15 @@ function Section({ scope, collector }: { scope: ConfigForm<EnvironmentSettings>;
 }
 
 export const inject = ['slots', 'configForms']
+async function post(id: string, body: object, signal: AbortSignal) {
+  const response = await fetch(snapshotUrl(id), {
+    method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), body: JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json()
+}
+
 const sessionSlot = 'conversation.session.header.actions'
 // These renderer typings predate this standard session slot. No cross-plugin
 // runtime import: inject waits for its actual list declaration (if present).
@@ -147,14 +156,15 @@ export function apply(ctx: Context) {
       settings() { const state = scope.getSnapshot(); return state.status === 'ready' ? state.value : undefined },
       visible: () => !suspended && document.visibilityState === 'visible',
       everyMinute(run) { const timer = window.setInterval(run, 60_000); return () => window.clearInterval(timer) },
+      async begin(id, key, signal) {
+        const { captureId } = await post(id, { begin: true, collectionKey: key }, signal)
+        if (typeof captureId !== 'string' || !captureId) throw new Error('Missing captureId')
+        return captureId
+      },
       collect: createObservations(),
-      async publish(id, snapshot, key, signal) {
-        const response = await fetch(snapshotUrl(id), {
-          method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' },
-          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), body: JSON.stringify({ ...snapshot, collectionKey: key }),
-        })
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        if ((await response.json()).accepted === false) throw new Error(localText(isChinese(), '会话未接受此采样（过期或设备时钟偏差）', 'The session did not accept this sample (stale or clock skew)'))
+      async publish(id, snapshot, key, signal, captureId) {
+        const result = await post(id, { ...snapshot, collectionKey: key, captureId }, signal)
+        if (!result.accepted) throw new Error(localText(isChinese(), '采样已失效或已有更新的报告', 'Capture expired or superseded'))
       },
       onError: error => console.warn('[environment-context] Could not refresh session report:', error),
     })

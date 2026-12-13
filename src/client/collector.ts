@@ -4,8 +4,9 @@ import type { EnvironmentSettings, EnvironmentSnapshot } from '../context.ts'
 interface Sources {
   settings(): EnvironmentSettings | undefined
   visible(): boolean
+  begin(sessionId: string, key: string, signal: AbortSignal): Promise<string>
   collect(settings: EnvironmentSettings, force: boolean, signal: AbortSignal): Promise<EnvironmentSnapshot>
-  publish(sessionId: string, snapshot: EnvironmentSnapshot, key: string, signal: AbortSignal): Promise<void>
+  publish(sessionId: string, snapshot: EnvironmentSnapshot, key: string, signal: AbortSignal, captureId: string): Promise<void>
   everyMinute(callback: () => void): () => void
   onError(error: unknown): void
 }
@@ -52,9 +53,12 @@ export function createCollector(source: Sources) {
     owner?.addEventListener('abort', abort, { once: true })
     const valid = () => !job.signal.aborted && live && signature() === identity
     try {
+      const key = collectionKey(settings)
+      const captureId = id ? await source.begin(id, key, job.signal) : undefined
+      if (!valid()) return
       const snapshot = await source.collect(settings, force, job.signal)
       if (!valid()) return
-      if (id) await source.publish(id, snapshot, collectionKey(settings), job.signal)
+      if (id && captureId) await source.publish(id, snapshot, key, job.signal, captureId)
       return valid() ? snapshot : undefined
     } catch (error) {
       if (valid()) throw error

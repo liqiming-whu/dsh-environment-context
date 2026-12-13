@@ -6,14 +6,14 @@
 
 ## 兼容性
 
-**0.7.0** 以 **DSH 0.2.2-rc.5** 为兼容基线。用户设置是插件 `Config` 的 volatile 字段，保存后无需重启插件或新建会话。显示开关在下次组装时生效；改变采集条件后，新数据须等待该会话首份匹配报告。0.3.x 及更早版本使用的是 DSH 0.1.x 的设置接口。
+**0.7.1** 以 **DSH 0.2.2-rc.5** 为兼容基线。用户设置是插件 `Config` 的 volatile 字段，保存后无需重启插件或新建会话。显示开关在下次组装时生效；改变采集条件后，新数据须等待该会话首份匹配报告。0.3.x 及更早版本使用的是 DSH 0.1.x 的设置接口。
 
 ## 安装
 
-把 [v0.7.0 预编译安装包](https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.0/dsh-environment-context-0.7.0.tgz) 的链接粘贴到 DSH 的「插件 → 添加插件」；无需在本机构建。也可以用命令行安装：
+把 [v0.7.1 预编译安装包](https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.1/dsh-environment-context-0.7.1.tgz) 的链接粘贴到 DSH 的「插件 → 添加插件」；无需在本机构建。也可以用命令行安装：
 
 ```powershell
-dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.0/dsh-environment-context-0.7.0.tgz
+dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.1/dsh-environment-context-0.7.1.tgz
 ```
 
 桌面使用 `desktop`；若使用 `dsh web`，请将 profile 改为 `web`。安装后按宿主提示重新加载，再到 **设置 → 环境上下文** 检查。
@@ -40,7 +40,8 @@ dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-environment
 ## 哪个会话的数据会被使用？
 
 - **采集端**是正在显示会话的网页。会话可见、配置就绪且插件开启时，客户端在首次显示、恢复可见或获得焦点时尝试采集，并约每分钟尝试刷新；并发请求去重，天气和地点仍按各自缓存周期取数。隐藏或关闭网页后不会改由 Host 轮询。新建空白会话的会话栏可能尚未挂载，因此首条请求不保证有天气或电量。自动定位未经授权时不会通过定时采集弹出请求，可在设置页手动测试并授权。
-- **归属**由 `sessionId` 和采集设置指纹 `collectionKey` 共同决定。同一会话在两台设备上打开时，取当前设置下采样时间较新的有效报告，不按请求到达顺序，也不能判断哪台设备正在发消息。不同会话不互相借用地点、电量或浏览器时区。
+- **归属**由 `sessionId` 和采集设置指纹 `collectionKey` 共同决定。浏览器每次读取传感器前，先向 Host 申请一次性 `captureId`。两台设备打开同一会话时，以 Host 签发顺序确定采集先后，已接受的报告不会被晚到的较早采集覆盖。插件无法判断哪台设备正在发消息。不同会话不互相借用地点、电量或浏览器时区。
+- **升级时请同时更新 Host 和浏览器插件并刷新旧页面**。每次会话采集增加一次往返。清除报告会作废当前会话待提交的编号，更改采集设置或重启 Host 会作废全部编号。字段时间按浏览器采集时读数已有的年龄换算到 Host 签发时刻，网络延迟可能让读数提前过期。
 - **无会话时**不选择任何浏览器报告。未带 `sessionId` 的 `GET /api/environment-context/snapshot` 不返回其他会话的报告；无法关联会话的模型请求只用 Host 时钟及配置回退，浏览器读数缺失时显示不可用或省略。独立设置页的手动测试只能本地预览，不会写入任意会话。
 - **过期按字段算**，不是看最后一次 POST：电量有效期为 3 分钟；天气和地点分别使用 `weatherRefreshMinutes`（默认 30 分钟）和 `locationRefreshMinutes`（默认 10 分钟）。达到期限时不再把旧读数当现值；客户端重发旧读数不能给它续期。采样时的当前时间由 Host 时钟提供，按报告中的有效浏览器时区显示；缺失时使用 Host 本地时区。手动查询异地天气不会切换当前时间或星期。
 
@@ -119,7 +120,7 @@ pnpm run check
 pnpm pack
 ```
 
-验证覆盖 Host 的设置表单与真实 Loader 条目、`systemPrompt` 组装、浏览器模块加载，以及天气和反向地址解析回退。核对 0.7.0 行为时，可用两个会话分别上报，再验证匿名预览、字段过期、同轮定时上报和更换采集设置后的首份匹配报告。
+验证覆盖 Host 的设置表单与真实 Loader 条目、`systemPrompt` 组装、浏览器模块加载，以及天气和反向地址解析回退。回归测试还覆盖同一会话内快慢 30 秒的设备、乱序上传、清除、Host 重启、字段过期和同轮缓存。
 
 ## 许可证
 

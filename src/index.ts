@@ -87,13 +87,19 @@ export function apply(ctx: Context, entry: Config) {
     const generation = reports.generation
     try {
       const body = await readJson(req)
-      const value = validateSnapshot(body)
-      if (!value || !(body && typeof body === 'object' && 'collectionKey' in body && typeof body.collectionKey === 'string')) return reply(res, 400, { ok: false, error: 'invalid report' })
+      if (!body || typeof body !== 'object' || !('collectionKey' in body) || typeof body.collectionKey !== 'string') return reply(res, 400, { ok: false, error: 'invalid report' })
       const settings = current() // Settings may have changed while receiving the body.
       if (!settings.enabled || generation !== reports.generation || body.collectionKey !== collectionKey(settings)) return reply(res, 409, { ok: false, error: 'collection settings changed' })
-      const prompt = formatEnvironment(value, settings)
-      const accepted = reports.accept(id, value)
-      return reply(res, 200, { ok: true, accepted, prompt: accepted ? prompt : formatEnvironment(reports.get(id)?.report ?? null, settings) })
+      if ('begin' in body && body.begin === true && !('capturedAt' in body)) {
+        return reply(res, 200, { ok: true, captureId: reports.begin(id) })
+      }
+      if (!('captureId' in body) || typeof body.captureId !== 'string') return reply(res, 400, { ok: false, error: 'captureId required; reload client' })
+      const { captureId, ...sample } = body
+      const value = validateSnapshot(sample)
+      if (!value) return reply(res, 400, { ok: false, error: 'invalid report' })
+      let prompt: string | undefined
+      const accepted = reports.accept(id, value, captureId, report => { prompt = formatEnvironment(report, settings) })
+      return reply(res, 200, { ok: true, accepted, prompt: prompt ?? formatEnvironment(reports.get(id)?.report ?? null, settings) })
     } catch (error) {
       return reply(res, 400, { ok: false, error: String(error) })
     }

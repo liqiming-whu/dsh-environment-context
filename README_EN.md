@@ -6,14 +6,14 @@ Time, weather, location, battery and system-device context for DeepSeek Harness.
 
 ## Compatibility
 
-The compatibility baseline for the **0.7.0** is **DSH 0.2.2-rc.5**. User settings are volatile fields on the plugin `Config`: saving a change requires neither a plugin restart nor a new conversation. Display settings take effect at the next assembly; changing how data is collected requires a matching report from that session before new readings appear. Versions 0.3.x and earlier use the DSH 0.1.x settings interface.
+The compatibility baseline for **0.7.1** is **DSH 0.2.2-rc.5**. User settings are volatile fields on the plugin `Config`: saving a change requires neither a plugin restart nor a new conversation. Display settings take effect at the next assembly; changing how data is collected requires a matching report from that session before new readings appear. Versions 0.3.x and earlier use the DSH 0.1.x settings interface.
 
 ## Install
 
-Paste the [prebuilt v0.7.0 tarball](https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.0/dsh-environment-context-0.7.0.tgz) URL into **Plugins → Add Plugin**, or use the CLI. No build step is required:
+Paste the [prebuilt v0.7.1 tarball](https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.1/dsh-environment-context-0.7.1.tgz) URL into **Plugins → Add Plugin**, or use the CLI. No build step is required:
 
 ```powershell
-dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.0/dsh-environment-context-0.7.0.tgz
+dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.1/dsh-environment-context-0.7.1.tgz
 ```
 
 For `dsh web`, replace `desktop` with `web`. Follow any reload instructions from the Host, then open **Settings → Environment Context**.
@@ -39,7 +39,8 @@ Environment text is appended at the tail of the model input, so a ticking clock 
 ## Which session supplies the readings?
 
 - A **visible conversation** is the collection point. Once configuration is ready and the plugin is enabled, the browser attempts collection on first display, on return to visibility or focus, and about once a minute. Concurrent attempts are deduplicated; weather and location retain their own cache intervals. Closing or hiding the page does not start a Host polling job. A new, empty conversation may not have mounted its session header yet, so its first request need not contain weather or battery readings. Unattended collection does not prompt for geolocation permission; use the manual test in Settings to grant it.
-- A report must match both the **session ID** (`sessionId`) and the **collection settings** (`collectionKey`). If two devices display the same conversation, the newest valid sample for the current settings wins by capture time, not by request arrival. The plugin cannot tell which device sent a message. Different sessions never borrow one another’s location, battery or browser time zone.
+- A report must match both the **session ID** (`sessionId`) and the **collection settings** (`collectionKey`). Before reading sensors, the browser obtains a single-use `captureId`. The Host orders captures by issuance, so a late upload from an earlier start cannot replace a newer accepted sample. The plugin cannot tell which device sent a message. Different sessions never borrow one another’s location, battery or browser time zone.
+- **Update the Host and browser plugin together and reload open tabs.** Each session capture takes one extra round trip. Clearing a session cancels its pending captures. Collection changes and Host restarts cancel all of them. Field ages at browser capture are carried back to the Host start time, so network delay can cause slightly earlier expiry.
 - **No session, no browser report.** A bare `GET /api/environment-context/snapshot` does not return another session’s report. An assembly without a session uses the Host clock and configured fallbacks; unavailable browser readings are omitted or shown as unavailable. A manual test in a standalone settings page previews locally rather than writing to an arbitrary session.
 - **Age is checked per field**, not when the enclosing report was last posted. Battery expires after three minutes; weather and location expire at `weatherRefreshMinutes` (default 30) and `locationRefreshMinutes` (default 10), respectively. Reposting a cached value cannot extend its lifetime. Current time and weekday use the Host clock in the reporting browser’s valid time zone, or the Host’s local zone if unavailable. Looking up weather for a city in another zone does not change the local clock.
 
@@ -107,7 +108,7 @@ pnpm run check
 pnpm pack
 ```
 
-Verification covers the Host settings form and real Loader entry, `systemPrompt` assembly, browser module loading, and weather/geocoding failover. For 0.7.0, exercise two sessions with distinct reports, an unscoped preview, field expiry, routine same-turn POSTs, and the first matching report after changing collection settings.
+Verification covers the Host settings form and real Loader entry, `systemPrompt` assembly, browser module loading, and weather/geocoding failover. Regression tests also cover clients 30 seconds ahead and behind in a shared session, delayed uploads, clears, Host restarts, field expiry and turn caching.
 
 ## License
 

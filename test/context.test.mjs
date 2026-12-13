@@ -35,7 +35,7 @@ assert.ok(!english.includes('【现实环境信息】'), 'non-Chinese browser lo
 
 // --- DSH 0.2 settings model -------------------------------------------------
 const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(packageJson.version, '0.7.0')
+assert.equal(packageJson.version, '0.7.1')
 assert.equal(SETTINGS_NAMESPACE, 'environment-context')
 assert.deepEqual(Object.keys(expectedDefaults).sort(), [...settingsKeys].sort())
 assert.deepEqual(readSettings(Config({})), expectedDefaults)
@@ -237,16 +237,24 @@ try {
     capturedAt: iso(at), collectionKey: key, locale: 'zh-CN', location: { label: marker },
     weather: { condition: marker }, battery: { percentage: 12, charging: false },
   })
+  const capture = async (id, marker, skew = 0) => {
+    const key = collectionKey(readSettings(fiber.config))
+    const { captureId } = await request('POST', id, { begin: true, collectionKey: key })
+    assert.equal(typeof captureId, 'string')
+    return { ...report(marker, clock + skew, key), captureId }
+  }
+  const publish = async (id, marker, skew) => request('POST', id, await capture(id, marker, skew))
   const first = await ctx.systemPrompt.assemble(firstTurn)
   const original = envText(first)
   clock += 61_000
-  assert.equal((await request('POST', scopeA.id, report('A-first'))).accepted, true)
+  await request('POST', scopeA.id, report('legacy'), 400)
+  assert.equal((await publish(scopeA.id, 'A-first', 30_000)).accepted, true)
   assert.equal(await text(firstTurn), original, 'ordinary report must not invalidate a running turn that began before the first sample')
   assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), original)
   assert.ok((await request('GET', scopeA.id)).prompt.includes('A-first'))
   const secondTurn = fresh(scopeA)
   assert.ok((await text(secondTurn)).includes('A-first'))
-  await request('POST', scopeB.id, report('B-only'))
+  await publish(scopeB.id, 'B-only')
   const b = await text({ scope: scopeB, signal: secondTurn.signal })
   assert.ok(b.includes('B-only') && !b.includes('A-first'), 'shared signal is not a shared report source')
   assert.ok((await text({ scope: scopeA })).includes('A-first'), 'identified no-signal preview stays live')
@@ -255,35 +263,41 @@ try {
   assert.equal((await request('GET')).snapshot, null)
   await request('POST', undefined, report('unscoped'), 400)
   await request('DELETE', undefined, undefined, 400)
-  clock += 1_000
-  assert.equal((await request('POST', scopeA.id, report('newer'))).accepted, true)
-  assert.equal((await request('POST', scopeA.id, report('out-of-order', clock - 1))).accepted, false)
+  const delayed = await capture(scopeA.id, 'out-of-order', 30_000)
+  assert.equal((await request('POST', scopeB.id, delayed)).accepted, false)
+  clock += 10_000
+  assert.equal((await publish(scopeA.id, 'newer')).accepted, true)
+  assert.equal((await request('POST', scopeA.id, delayed)).accepted, false)
   assert.ok((await request('GET', scopeA.id)).prompt.includes('newer'))
   assert.ok((await text(secondTurn)).includes('A-first'))
 
-  const oldKey = collectionKey(readSettings(fiber.config))
+  const oldCity = await capture(scopeA.id, 'old-city-late', 30_000)
   await ctx.settings.update('environment-context', { manualLocation: 'London' })
   const switched = await text(secondTurn)
   assert.ok(!switched.includes('A-first') && !switched.includes('newer'), 'new configuration must not render the old city')
   assert.equal((await request('GET', scopeA.id)).snapshot, null)
-  await request('POST', scopeA.id, report('old-city-late', clock, oldKey), 409)
-  clock += 1_000
-  await request('POST', scopeA.id, report('London-first'))
+  await request('POST', scopeA.id, oldCity, 409)
+  await request('POST', scopeA.id, { begin: true, collectionKey: oldCity.collectionKey }, 409)
+  clock += 5_000
+  assert.equal((await publish(scopeA.id, 'London-first', -30_000)).accepted, true)
   const matched = envText(ctx.systemPrompt.refreshContext(await ctx.systemPrompt.assemble(secondTurn), secondTurn))
   assert.ok(matched.includes('London-first'), 'first matching report fills pending sample in same turn')
   clock += 1_000
-  await request('POST', scopeA.id, report('London-periodic'))
+  await publish(scopeA.id, 'London-periodic')
   assert.equal(await text(secondTurn), matched, 'further ordinary reports wait until next turn')
+  const stillValid = await capture(scopeA.id, 'display-only')
   await ctx.settings.update('environment-context', { customDeviceName: 'same-turn-setting' })
+  assert.equal((await request('POST', scopeA.id, stillValid)).accepted, true)
   const reformatted = await text(secondTurn)
   assert.ok(reformatted.includes('same-turn-setting'), 'render-only settings are immediately visible')
+  const beforeClear = await capture(scopeA.id, 'delayed-before-delete', 30_000)
   await request('DELETE', scopeA.id)
   assert.equal(await text(secondTurn), reformatted, 'ordinary DELETE must not withdraw a frozen sample')
-  assert.ok(!(await text(fresh(scopeA))).includes('London-periodic'))
-  assert.equal((await request('POST', scopeA.id, report('delayed-before-delete', clock - 1))).accepted, false)
+  assert.ok(!(await text(fresh(scopeA))).includes('display-only'))
+  assert.equal((await request('POST', scopeA.id, beforeClear)).accepted, false)
   clock += 1_000
-  const beforeDisable = report('before-disable')
-  assert.equal((await request('POST', scopeA.id, beforeDisable)).accepted, true)
+  assert.equal((await publish(scopeA.id, 'before-disable', -30_000)).accepted, true)
+  const beforeDisable = await capture(scopeA.id, 'before-disable', 30_000)
   clock += 1_000
   await ctx.settings.update('environment-context', { enabled: false })
   assert.equal(envText(ctx.systemPrompt.refreshContext(first, firstTurn)), '')
@@ -293,14 +307,14 @@ try {
   assert.equal((await request('POST', scopeA.id, beforeDisable)).accepted, false, 're-enable cannot resurrect an earlier report')
   assert.ok(!(await text(secondTurn)).includes('before-disable'))
   clock += 1_000
-  await request('POST', scopeA.id, report('after-enable'))
+  await publish(scopeA.id, 'after-enable')
   assert.ok((await text(secondTurn)).includes('after-enable'))
   // Two setting saves without an intervening request still clear old data.
   await ctx.settings.update('environment-context', { enabled: false })
   await ctx.settings.update('environment-context', { enabled: true })
   assert.equal((await request('GET', scopeA.id)).snapshot, null)
   clock += 1_000
-  await request('POST', scopeB.id, report('expire-me'))
+  await publish(scopeB.id, 'expire-me', 30_000)
   const capturedAt = iso(), agingTurn = fresh(scopeB), beforeExpiry = await text(agingTurn)
   clock += 31 * 60_000
   const diagnostic = await request('GET', scopeB.id)
@@ -313,14 +327,16 @@ try {
   assert.ok(!diagnostic.prompt.includes('expire-me') && !diagnostic.prompt.includes('12%'), 'preview prompt omits expired values')
   assert.equal(await text(agingTurn), beforeExpiry, 'diagnostic read must not withdraw frozen same-turn text')
   assert.ok(!(await text(fresh(scopeB))).includes('expire-me'))
+  const tooOld = await capture(scopeB.id, 'too-old', 30_000)
   clock += REPORT_RETENTION_MS
   assert.equal((await request('GET', scopeB.id)).snapshot, null, 'expire retained browser data without new writes')
-  assert.equal((await request('POST', scopeB.id, report('too-old', clock - REPORT_RETENTION_MS))).accepted, false)
+  assert.equal((await request('POST', scopeB.id, tooOld)).accepted, false)
+  const previous = await capture(scopeA.id, 'previous instance', 30_000)
   const store = new SessionReports()
   assert.equal(store.get(scopeA.id), undefined)
-  assert.equal(store.accept(scopeA.id, report('previous instance', clock - 1)), false, 'new Host will not replay browser captures from the old instance')
+  assert.equal(store.accept(scopeA.id, previous, previous.captureId), false, 'new Host will not replay browser captures from the old instance')
   clock += 1_000
-  for (let n = 0; n < 129; ++n) store.accept(String(n), report(`cap-${n}`))
+  for (let n = 0; n < 129; ++n) store.accept(String(n), report(`cap-${n}`), store.begin(String(n)))
   assert.equal(store.get('0'), undefined, 'new sessions cannot grow retained state without bound')
   assert.ok(store.get('128')?.report)
   assert.equal(pluginApplies, 1, 'turn caching and source changes require no plugin restart')
@@ -351,7 +367,11 @@ Object.assign(docEvents, { visibilityState: 'visible' })
 const calls = [], timers = new Set(), flushClient = () => new Promise(resolve => setImmediate(resolve))
 vm.runInNewContext(bundle, {
   window: events, document: docEvents, navigator: { language: 'zh-CN', languages: ['zh-CN'] }, TextEncoder, AbortController, AbortSignal, console,
-  fetch: async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({ accepted: true }) } },
+  fetch: async (url, init) => {
+    calls.push({ url, init })
+    const data = JSON.parse(init.body).begin ? { captureId: 'ticket-' + calls.length } : { accepted: true }
+    return { ok: true, json: async () => data }
+  },
 })
 assert.equal(loaded.id, 'dsh-environment-context')
 const client = loaded.factory(id => {
@@ -391,27 +411,31 @@ const [, Header] = registrations.get('conversation.session.header.actions')
 Header({ sessionId: 'session A&x' }) // Do not mount the settings panel at all.
 await flushClient()
 assert.equal(timers.size, 1)
-assert.equal(calls.length, 1)
+assert.equal(calls.length, 2)
 assert.equal(calls[0].url, '/api/environment-context/snapshot?sessionId=session%20A%26x')
 assert.equal(calls[0].init.method, 'POST')
-assert.equal(JSON.parse(calls[0].init.body).collectionKey, collectionKey(testConfig))
+assert.deepEqual(JSON.parse(calls[0].init.body), { begin: true, collectionKey: collectionKey(testConfig) })
+assert.equal(calls[1].url, calls[0].url)
+assert.equal(JSON.parse(calls[1].init.body).captureId, 'ticket-1')
+assert.equal(JSON.parse(calls[1].init.body).collectionKey, collectionKey(testConfig))
 for (const cb of timers) cb()
 await flushClient()
-assert.equal(calls.length, 2, 'one periodic publish without the settings page')
+assert.equal(calls.length, 4, 'one periodic publish without the settings page')
+assert.equal(JSON.parse(calls[3].init.body).captureId, 'ticket-3')
 events.dispatchEvent(new Event('pagehide'))
 assert.equal(timers.size, 0)
 events.dispatchEvent(new Event('focus'))
-await flushClient(); assert.equal(calls.length, 2)
+await flushClient(); assert.equal(calls.length, 4)
 events.dispatchEvent(new Event('pageshow'))
-await flushClient(); assert.equal(calls.length, 3)
+await flushClient(); assert.equal(calls.length, 6)
 testConfig.enabled = false; configChanged()
 assert.equal(timers.size, 0)
 events.dispatchEvent(new Event('focus'))
-await flushClient(); assert.equal(calls.length, 3, 'disabled client made a request')
+await flushClient(); assert.equal(calls.length, 6, 'disabled client made a request')
 headerCleanup(); watchDisposer()
 assert.equal(registrations.size, 0); assert.equal(configChanged, null)
 events.dispatchEvent(new Event('pageshow'))
-await flushClient(); assert.equal(calls.length, 3, 'disposed client made a request')
+await flushClient(); assert.equal(calls.length, 6, 'disposed client made a request')
 assert.equal(packageJson.exports['./package.json'], './package.json')
 const readme = await fs.readFile(new URL('../README.md', import.meta.url), 'utf8'), readmeEn = await fs.readFile(new URL('../README_EN.md', import.meta.url), 'utf8'), patch = await fs.readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 for (const doc of [readme, readmeEn]) { assert.ok(doc.includes('Microsoft Windows 11')); assert.ok(!doc.includes('MECHREVO')); assert.ok(!doc.includes('YAOSHI')) }

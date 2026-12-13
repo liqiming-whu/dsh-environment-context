@@ -1,6 +1,6 @@
 {
   "name": "dsh-environment-context",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "engines": { "dsh": ">=0.2.2-rc.5 <0.3.0-0" },
   "description": "Real-time weather, location, battery, and system-device context for DeepSeek Harness",
   "keywords": ["deepseek-harness", "dsh", "dsh-plugin", "weather", "geolocation", "context"],
