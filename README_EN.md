@@ -6,7 +6,9 @@ Time, weather, location, battery and system-device context for DeepSeek Harness.
 
 ## Compatibility
 
-**0.8.0** targets **DSH 0.3.0-rc.1** (`^0.3.0-rc.1`), Cordis 4.2 and the host's React 19. On DSH 0.2.2-rc.5, stay on [v0.7.1](https://github.com/liqiming-whu/dsh-environment-context/releases/tag/v0.7.1).
+**0.8.1** supports DSH `>=0.3.0-rc.1 <0.4.0-0`, including **0.3.0-rc.1 and 0.3.0-rc.2** but excluding 0.4.0 prereleases. Development uses the RC2 SDK. The plugin still uses Cordis 4.2 and the host's React 19.
+
+RC1 users do not need to upgrade the host. On DSH 0.2.2-rc.5, stay on [v0.7.1](https://github.com/liqiming-whu/dsh-environment-context/releases/tag/v0.7.1).
 
 Existing settings carry over. User settings are volatile fields on the plugin `Config`: saving a change requires neither a plugin restart nor a new conversation. Display settings take effect at the next assembly; changing how data is collected requires a matching report from that session before new readings appear.
 
@@ -15,7 +17,7 @@ Existing settings carry over. User settings are volatile fields on the plugin `C
 Choose a matching tarball from [Releases](https://github.com/liqiming-whu/dsh-environment-context/releases) or build one from source as described below. From the tarball directory, run:
 
 ```powershell
-dsh plugin --profile desktop add ./dsh-environment-context-0.8.0.tgz
+dsh plugin --profile desktop add ./dsh-environment-context-0.8.1.tgz
 ```
 
 Fully quit Desktop before updating its profile from the CLI. For `dsh web`, replace `desktop` with `web`. Update Host and Client together and reload existing tabs, then open **Settings → Environment Context**.

@@ -9,6 +9,7 @@ import { collectionKey } from '../src/collection-key.ts'
 import { REPORT_RETENTION_MS, SessionReports } from '../src/session-reports.ts'
 import { systemHandler } from '../src/system-route.ts'
 import { Context } from '@deepseek-ai/cordis'
+import { evaluatePluginCompatibility } from '@deepseek-ai/dsh-app-boot'
 import { SessionDataService } from '@deepseek-ai/dsh-session-data'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { SystemPrompt, joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
@@ -37,12 +38,20 @@ assert.ok(!english.includes('【现实环境信息】'), 'non-Chinese browser lo
 
 // --- DSH compatibility and settings -----------------------------------------
 const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(packageJson.engines.dsh, '^0.3.0-rc.1')
+assert.equal(packageJson.engines.dsh, '>=0.3.0-rc.1 <0.4.0-0')
+// DSH includes prereleases in range checks. In particular, <0.4.0 alone would admit 0.4.0 alphas.
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0', '0.3.1']) {
+  assert.equal(evaluatePluginCompatibility(packageJson, {}, version), undefined, version)
+}
+for (const version of ['0.2.2-rc.5', '0.3.0-alpha.1', '0.4.0-alpha.1', '0.4.0']) {
+  assert.deepEqual(evaluatePluginCompatibility(packageJson, {}, version)?.requirements,
+    { 'engines.dsh': packageJson.engines.dsh }, version)
+}
 for (const [name, range] of Object.entries(packageJson.peerDependencies)) {
   if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(range, packageJson.engines.dsh, name)
 }
 for (const [name, version] of Object.entries(packageJson.devDependencies)) {
-  if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.3.0-rc.1', name)
+  if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.3.0-rc.2', name)
 }
 assert.equal(SETTINGS_NAMESPACE, 'environment-context')
 assert.deepEqual(Object.keys(expectedDefaults).sort(), [...settingsKeys].sort())

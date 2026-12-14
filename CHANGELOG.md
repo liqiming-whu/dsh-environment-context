@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 — 2026-12-14
+
+- Spell out the existing DSH range as `>=0.3.0-rc.1 <0.4.0-0` in `engines.dsh` and all DSH peers. RC1 remains supported; 0.4.0 prereleases remain excluded.
+- Update development packages to 0.3.0-rc.2 and test both boundaries with DSH's compatibility checker. No changes to collection, settings or prompt injection.
+
 ## 0.8.0 — 2026-12-14
 
 - Target DSH 0.3.0-rc.1, Cordis 4.2 and React 19. Keep the existing entry ID, settings and per-session reporting protocol. Use 0.7.1 for DSH 0.2.2-rc.5.
