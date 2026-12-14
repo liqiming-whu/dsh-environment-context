@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — 2026-12-14
+
+- Target DSH 0.3.0-rc.1, Cordis 4.2 and React 19. Keep the existing entry ID, settings and per-session reporting protocol. Use 0.7.1 for DSH 0.2.2-rc.5.
+- Compile the session reporter against the conversation slot contract and keep the browser factory out of its TypeScript declarations.
+- Test prompt assembly with the RC1 session projection service and verify volatile settings on the resolved Cordis configuration.
+
 ## 0.7.1 — 2026-12-13
 
 - Order reports for a shared session by the single-use capture IDs issued by the Host before collection. A fast browser clock cannot block a later capture, and a delayed upload cannot restore a cleared report.

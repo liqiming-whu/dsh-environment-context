@@ -6,17 +6,19 @@ Time, weather, location, battery and system-device context for DeepSeek Harness.
 
 ## Compatibility
 
-The compatibility baseline for **0.7.1** is **DSH 0.2.2-rc.5**. User settings are volatile fields on the plugin `Config`: saving a change requires neither a plugin restart nor a new conversation. Display settings take effect at the next assembly; changing how data is collected requires a matching report from that session before new readings appear. Versions 0.3.x and earlier use the DSH 0.1.x settings interface.
+**0.8.0** targets **DSH 0.3.0-rc.1** (`^0.3.0-rc.1`), Cordis 4.2 and the host's React 19. On DSH 0.2.2-rc.5, stay on [v0.7.1](https://github.com/liqiming-whu/dsh-environment-context/releases/tag/v0.7.1).
+
+Existing settings carry over. User settings are volatile fields on the plugin `Config`: saving a change requires neither a plugin restart nor a new conversation. Display settings take effect at the next assembly; changing how data is collected requires a matching report from that session before new readings appear.
 
 ## Install
 
-Paste the [prebuilt v0.7.1 tarball](https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.1/dsh-environment-context-0.7.1.tgz) URL into **Plugins → Add Plugin**, or use the CLI. No build step is required:
+Choose a matching tarball from [Releases](https://github.com/liqiming-whu/dsh-environment-context/releases) or build one from source as described below. From the tarball directory, run:
 
 ```powershell
-dsh plugin --profile desktop add https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.7.1/dsh-environment-context-0.7.1.tgz
+dsh plugin --profile desktop add ./dsh-environment-context-0.8.0.tgz
 ```
 
-For `dsh web`, replace `desktop` with `web`. Follow any reload instructions from the Host, then open **Settings → Environment Context**.
+Fully quit Desktop before updating its profile from the CLI. For `dsh web`, replace `desktop` with `web`. Update Host and Client together and reload existing tabs, then open **Settings → Environment Context**.
 
 > [!NOTE]
 Environment text is appended at the tail of the model input, so a ticking clock does not invalidate the system-prompt prefix. This does not guarantee a particular prefix-cache hit rate for any provider or request.
@@ -102,8 +104,10 @@ A manual city name goes to Open-Meteo Geocoding. Coordinates go to the selected 
 
 ## Development
 
+Use Node.js `^24.22.3 || >=26.13.1` and pnpm 11 (the project pins 11.19.0).
+
 ```powershell
-pnpm install
+pnpm install --frozen-lockfile
 pnpm run check
 pnpm pack
 ```

@@ -1,6 +1,6 @@
-# Agent note: environment context (0.7.1)
+# Agent note: environment context (0.8.0)
 
-Compatibility baseline: **DSH 0.2.2-rc.5**. The browser produces reports; the Host formats one dynamic `systemPrompt.context()` contribution (`environment-context`, default order 20, `interpolate: false`). DSH appends it as a sourced user-role snapshot. Do not write environment data into the system prompt or use `agent.inject()` to pin it into chat history. Model-visible fields remain in the Host's auditable request record.
+Compatibility baseline: **DSH 0.3.0-rc.1**. The browser produces reports; the Host formats one dynamic `systemPrompt.context()` contribution (`environment-context`, default order 20, `interpolate: false`). DSH appends it as a sourced user-role snapshot. Do not write environment data into the system prompt or use `agent.inject()` to pin it into chat history. Model-visible fields remain in the Host's auditable request record.
 
 ## Report selection and privacy
 

@@ -13,7 +13,7 @@ import { readSystemEnvironment } from './system.ts'
 import { createTurnTextCache } from './turn-text.ts'
 export { classifyEnvironmentLanguage, formatEnvironment, sanitizeInline, validateSnapshot } from './context.ts'
 export const name='environment-context'; export const inject=['systemPrompt','webServer','subprocess']
-// DSH 0.2 addresses settings by the profile entry id; there is no separate settings namespace.
+// DSH addresses settings by the profile entry id; there is no separate settings namespace.
 export const SETTINGS_NAMESPACE='environment-context'
 export const Config=z.object({
   enabled:z.boolean().default(true).volatile(),locale:z.string().default('zh-CN').volatile(),injectTime:z.boolean().default(true).volatile(),injectTimezone:z.boolean().default(true).volatile(),injectWeekday:z.boolean().default(true).volatile(),

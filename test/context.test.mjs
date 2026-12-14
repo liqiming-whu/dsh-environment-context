@@ -9,6 +9,8 @@ import { collectionKey } from '../src/collection-key.ts'
 import { REPORT_RETENTION_MS, SessionReports } from '../src/session-reports.ts'
 import { systemHandler } from '../src/system-route.ts'
 import { Context } from '@deepseek-ai/cordis'
+import { SessionDataService } from '@deepseek-ai/dsh-session-data'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { SystemPrompt, joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
 import { apply, Config, readSettings, SETTINGS_NAMESPACE, classifyEnvironmentLanguage, formatEnvironment, sanitizeInline, validateSnapshot } from '../lib/index.js'
@@ -33,9 +35,15 @@ const english = formatEnvironment({ capturedAt: '2026-08-18T13:00:00Z', locale: 
 for (const part of ['[Current environment]', 'Local time:', 'Time zone: Europe/Paris', 'Weekday: Tuesday', 'Location: Paris / Île-de-France / France', 'Weather: Clear sky', 'Temperature: 24°C (feels like 25°C)', 'Humidity: 45%', 'Wind: 12 km/h NW', 'Battery: 80%', 'Charging: no', 'Name: WORKSTATION']) assert.ok(english.includes(part), `English prompt missing ${part}`)
 assert.ok(!english.includes('【现实环境信息】'), 'non-Chinese browser locale must not use Chinese injection')
 
-// --- DSH 0.2 settings model -------------------------------------------------
+// --- DSH compatibility and settings -----------------------------------------
 const packageJson = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'))
-assert.equal(packageJson.version, '0.7.1')
+assert.equal(packageJson.engines.dsh, '^0.3.0-rc.1')
+for (const [name, range] of Object.entries(packageJson.peerDependencies)) {
+  if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(range, packageJson.engines.dsh, name)
+}
+for (const [name, version] of Object.entries(packageJson.devDependencies)) {
+  if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.3.0-rc.1', name)
+}
 assert.equal(SETTINGS_NAMESPACE, 'environment-context')
 assert.deepEqual(Object.keys(expectedDefaults).sort(), [...settingsKeys].sort())
 assert.deepEqual(readSettings(Config({})), expectedDefaults)
@@ -88,7 +96,14 @@ const SettingsForms = (await import('@deepseek-ai/dsh-settings')).default
 const Loader = (await import('@deepseek-ai/cordis-plugin-loader')).default
 const home = await fs.mkdtemp(join(tmpdir(), 'environment-context-'))
 const ctx = new Context()
-await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false })
+// RC1's prompt service registers projections. Assembly must not open any session logs.
+class TestSessionData extends SessionDataService {
+  async createData() { throw new Error('Unexpected session creation') }
+  async open() { throw new Error('Unexpected session read') }
+}
+await ctx.plugin(TestSessionData).await()
+await ctx.plugin(SessionProjectionRegistry).await()
+await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false }).await()
 const routes = new Map()
 ctx.provide('webServer', { register: route => { routes.set(route.path, route.handler); return () => routes.delete(route.path) } })
 ctx.provide('subprocess', { spawn: () => { throw new Error('subprocess must not be used during assembly') } })
@@ -148,7 +163,7 @@ assert.ok(injected.text.startsWith('[Current environment]'), 'a saved locale mus
 assert.ok(injected.text.includes('Name: 办公室主机'), 'a saved device name must take effect on the next assembly')
 assert.ok(!injected.text.includes('{{leak}}'))
 assert.equal(ctx.settings.describe().find(row => row.ns === 'environment-context').value.customDeviceName, '办公室主机')
-assert.equal(fiber.config.customDeviceName.get(), '办公室主机', 'the live reference itself must carry the new value')
+assert.equal(fiber.effectiveConfig.customDeviceName.get(), '办公室主机', 'the live reference itself must carry the new value')
 assert.equal(pluginApplies, 1, 'a volatile-only change must not restart the plugin')
 assert.ok(volatileCommits.some(paths => paths.map(path => path.join('.')).includes('customDeviceName')), 'the Loader must report the volatile commit it performed')
 
@@ -233,12 +248,12 @@ try {
     assert.equal(res.statusCode, expected, `${method} ${url}: ${JSON.stringify(result)}`)
     return result
   }
-  const report = (marker, at = clock, key = collectionKey(readSettings(fiber.config))) => ({
+  const report = (marker, at = clock, key = collectionKey(readSettings(fiber.effectiveConfig))) => ({
     capturedAt: iso(at), collectionKey: key, locale: 'zh-CN', location: { label: marker },
     weather: { condition: marker }, battery: { percentage: 12, charging: false },
   })
   const capture = async (id, marker, skew = 0) => {
-    const key = collectionKey(readSettings(fiber.config))
+    const key = collectionKey(readSettings(fiber.effectiveConfig))
     const { captureId } = await request('POST', id, { begin: true, collectionKey: key })
     assert.equal(typeof captureId, 'string')
     return { ...report(marker, clock + skew, key), captureId }
@@ -355,6 +370,8 @@ await fs.rm(home, { recursive: true, force: true })
 
 // --- the shipped browser bundle --------------------------------------------
 const bundle = await fs.readFile(new URL('../lib/client.cjs', import.meta.url), 'utf8')
+const clientTypes = await fs.readFile(new URL('../lib/client.d.cts', import.meta.url), 'utf8')
+assert.doesNotMatch(clientTypes, /__ModuleLoader__|return module\.exports/, 'the factory wrapper belongs only in JavaScript')
 for (const part of ['open-meteo', 'met-norway', 'wttr.in', 'nominatim', 'bigdatacloud', 'photon', 'settings.section', '立即测试并强制刷新', 'Test now and force refresh', 'Environment Context', 'Weather provider', 'Auto (Open-Meteo', 'navigator.language']) assert.ok(bundle.includes(part), `bundle missing ${part}`)
 assert.ok(!bundle.includes('注入位置'), 'obsolete placement setting remains')
 
@@ -440,4 +457,4 @@ assert.equal(packageJson.exports['./package.json'], './package.json')
 const readme = await fs.readFile(new URL('../README.md', import.meta.url), 'utf8'), readmeEn = await fs.readFile(new URL('../README_EN.md', import.meta.url), 'utf8'), patch = await fs.readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
 for (const doc of [readme, readmeEn]) { assert.ok(doc.includes('Microsoft Windows 11')); assert.ok(!doc.includes('MECHREVO')); assert.ok(!doc.includes('YAOSHI')) }
 assert.ok(patch.includes('weatherProvider: auto'))
-console.log('DSH 0.2 settings, prompt injection, and client bundle tests passed')
+console.log('DSH settings, prompt injection, and client bundle tests passed')

@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { createCollector, type Collector } from './collector.ts'
@@ -142,12 +143,7 @@ async function post(id: string, body: object, signal: AbortSignal) {
 }
 
 const sessionSlot = 'conversation.session.header.actions'
-// These renderer typings predate this standard session slot. No cross-plugin
-// runtime import: inject waits for its actual list declaration (if present).
-interface HeaderSlots {
-  inject(name: typeof sessionSlot, setup: () => () => void): () => void
-  register(spec: { name: typeof sessionSlot; id: string }, component: (props: { sessionId: string }) => null): () => void
-}
+
 export function apply(ctx: Context) {
   const scope = ctx.configForms.get<EnvironmentSettings>('environment-context')
   ctx.effect(() => ctx.configForms.whileServed(['environment-context'], () => {
@@ -182,8 +178,7 @@ export function apply(ctx: Context) {
       useLayoutEffect(() => collector.mount(sessionId), [sessionId])
       return null
     }
-    const headers = ctx.slots as unknown as HeaderSlots
-    const unregisterHeader = headers.inject(sessionSlot, () => headers.register({ name: sessionSlot, id: 'environment-context-reporter' }, SessionReporter))
+    const unregisterHeader = ctx.slots.inject(sessionSlot, () => ctx.slots.register({ name: sessionSlot, id: 'environment-context-reporter' }, SessionReporter))
     const unregisterSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
       name: 'settings.section', id: 'environment-context', order: 35,
       label: () => localText(isChinese(), '环境上下文', 'Environment Context'),
