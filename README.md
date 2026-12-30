@@ -6,18 +6,18 @@
 
 ## 兼容性
 
-**0.8.1** 支持 DSH `>=0.3.0-rc.1 <0.4.0-0`，包括 **0.3.0-rc.1 和 0.3.0-rc.2**，不含 0.4.0 预发布版。开发依赖已更新到 RC2，仍使用 Cordis 4.2 和宿主提供的 React 19。
+**0.8.2** 要求 DSH `>=0.4.0-rc.2`，使用 DSH 0.4.0-rc.2 SDK、Cordis 4.3 和宿主提供的 React 19。
 
-RC1 用户无需升级宿主。仍在使用 DSH 0.2.2-rc.5 的用户请保留 [v0.7.1](https://github.com/liqiming-whu/dsh-environment-context/releases/tag/v0.7.1)。
+DSH 0.3 用户请保留 [v0.8.1](https://github.com/liqiming-whu/dsh-environment-context/releases/tag/v0.8.1)。仍在使用 DSH 0.2.2-rc.5 的用户请保留 [v0.7.1](https://github.com/liqiming-whu/dsh-environment-context/releases/tag/v0.7.1)。
 
 升级沿用原有设置。用户设置是插件 `Config` 的 volatile 字段，保存后无需重启插件或新建会话。显示开关在下次组装时生效；改变采集条件后，新数据须等待该会话首份匹配报告。
 
 ## 安装
 
-从 [Releases](https://github.com/liqiming-whu/dsh-environment-context/releases) 选择与宿主匹配的安装包，或按下方开发步骤从源码打包。在安装包所在目录执行：
+复制 [dsh-environment-context-0.8.2.tgz](https://github.com/liqiming-whu/dsh-environment-context/releases/download/v0.8.2/dsh-environment-context-0.8.2.tgz) 的链接，粘贴到 DSH「插件 → 添加插件」。也可下载后在安装包所在目录执行：
 
 ```powershell
-dsh plugin --profile desktop add ./dsh-environment-context-0.8.1.tgz
+dsh plugin --profile desktop add ./dsh-environment-context-0.8.2.tgz
 ```
 
 通过命令行更新 `desktop` 前请完全退出桌面应用；若使用 `dsh web`，请将 profile 改为 `web`。同步更新 Host 和客户端后重新打开现有页面，再到 **设置 → 环境上下文** 检查。

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 — 2026-12-30
+
+- Require DSH `>=0.4.0-rc.2` in `engines.dsh` and all DSH peers. Use 0.8.1 on DSH 0.3.
+- Update the SDK to 0.4.0-rc.2 and Cordis to 4.3. Remove obsolete pnpm release-age exceptions. Collection, settings and prompt injection are unchanged.
+
 ## 0.8.1 — 2026-12-14
 
 - Spell out the existing DSH range as `>=0.3.0-rc.1 <0.4.0-0` in `engines.dsh` and all DSH peers. RC1 remains supported; 0.4.0 prereleases remain excluded.
